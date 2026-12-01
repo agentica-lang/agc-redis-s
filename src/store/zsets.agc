@@ -112,6 +112,17 @@ def last_in(zset: Zset, span: Span) -> Int
   first_where(zset.entries) do |entry| not Score.below_max?(span, entry.score) end
 end
 
+## The entries from position `from` up to, not including, `to`.
+def between(zset: Zset, from: Int, to: Int) -> List[Scored] = zset.entries.drop(from).take(to - from)
+
+## The sorted set without the entries from position `from` up to, not
+## including, `to`.
+def without(zset: Zset, from: Int, to: Int) -> Zset
+  gone = between(zset, from, to)
+  scores = gone.reduce(zset.scores) do |all, entry| all.delete(entry.member) end
+  Zset(scores: scores, entries: zset.entries.take(from).concat(zset.entries.drop(to)))
+end
+
 ## The order of two entries: by score, then by member bytes.
 def before?(score: Float, member: Bytes, other_score: Float, other_member: Bytes) -> Bool
   return score < other_score if score != other_score
