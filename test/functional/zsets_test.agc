@@ -61,9 +61,9 @@ def test_zadd_options() -> Result[Void]
   Test.eq(got, joined(want))
 end
 
-# Equal scores order by member bytes; bounds are open with `(`, an empty bound
-# is 0, and a missing key answers as an empty sorted set. The key goes with its
-# last member.
+# Equal scores order by member bytes (a byte above 127 last); bounds are open
+# with `(`, an empty bound is 0, and a missing key answers as an empty sorted
+# set. The key goes with its last member.
 def test_scores_counts_and_ranks() -> Result[Void]
   got = ask([
     ["ZADD", "z", "0", "b", "0", "a", "0", "c", "0", "ab", "-1", "m", "1.5", "n", "inf", "top", "-inf", "bottom"],
@@ -99,13 +99,15 @@ def test_scores_counts_and_ranks() -> Result[Void]
     ["ZREM", "one", "m"],
     ["EXISTS", "one"],
     ["TYPE", "z"],
+    ["ZADD", "high", "0", "ÿ", "0", "b", "0", "a"],
+    ["ZRANK", "high", "ÿ"],
   ])
 
   want = [
     ":8", "$3\r\n1.5", "$-1", "$-1", "*3\r\n$3\r\n1.5\r\n$-1\r\n$3\r\ninf", "*2\r\n$-1\r\n$-1", ":0", ":8", ":1", ":4",
     ":0", ":0", ":1", ":0", NOT_A_BOUND, NOT_A_BOUND, ":2", ":3", "*2\r\n:5\r\n$1\r\n0", "*2\r\n:7\r\n$4\r\n-inf",
     "$-1", "*-1", "*-1", "-ERR syntax error", "-ERR wrong number of arguments for 'zrank' command", ":2", ":0", ":0",
-    ":2", ":1", ":1", ":0", "+zset",
+    ":2", ":1", ":1", ":0", "+zset", ":3", ":2",
   ]
 
   Test.eq(got, joined(want))

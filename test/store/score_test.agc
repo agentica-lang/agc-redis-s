@@ -46,6 +46,10 @@ def test_scores_read_and_print_as_redis() -> Result[Void]
     [".5", "0.5"],
     ["5.", "5"],
     ["+5", "5"],
+    ["1e000001", "10"],
+    ["1e-000001", "0.1"],
+    ["0x0000000000000000000001p0", "1"],
+    ["0x1#{List.repeat("0", 300).join("")}p-1200", "1"],
     ["1e400", "ERR"],
     ["-1e400", "ERR"],
     ["1e-400", "ERR"],
@@ -66,14 +70,14 @@ end
 # A range bound reads as Redis 8 reads it (fast_float): an empty text is 0, an
 # overflow is inf, no hex and no space.
 def test_bounds() -> Result[Void]
-  shown = ["", "+1", "Infinity", "1e400", "1e-400", "(.5", "0x10", " 1", "1e", "+", "nan"].map do |word|
+  shown = ["", "+1", "+inf", "Infinity", "1e400", "1e-400", "(.5", "0x10", " 1", "1e", "+", "nan"].map do |word|
     case Score.bound(word.bytes)
       none -> "ERR"
       some(x) -> Score.text(x).decode("latin-1").unwrap!
     end
   end
 
-  Test.eq(shown, ["0", "1", "inf", "inf", "0", "ERR", "ERR", "ERR", "ERR", "ERR", "ERR"])
+  Test.eq(shown, ["0", "1", "inf", "inf", "inf", "0", "ERR", "ERR", "ERR", "ERR", "ERR", "ERR"])
 end
 
 # A printed score reads back as the same double: n / d for random n and powers

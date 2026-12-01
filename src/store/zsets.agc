@@ -3,8 +3,9 @@
 ## lists them in order of score, then of member bytes. A score costs one `Map`
 ## step; a rank, a count by score and the place of an insert cost a binary
 ## search. An insert or a removal copies the list (O(n)), as a Redis listpack
-## does; a command that changes many members sorts once instead. A sorted set is
-## never empty: storing an empty one deletes the key.
+## does for a small set (Redis moves to a skiplist past 128 entries); a command
+## that changes or removes many members rebuilds the list once instead. A sorted
+## set is never empty: storing an empty one deletes the key.
 
 import Keyspace from "keyspace"
 import Score from "score"
@@ -79,6 +80,15 @@ def remove(zset: Zset, member: Bytes) -> Zset
       entries = zset.entries.take(at).concat(zset.entries.drop(at + 1))
       Zset(scores: zset.scores.delete(member), entries: entries)
   end
+end
+
+## The sorted set without any of `members`. Many removals filter the list
+## once; a few remove one at a time.
+def remove_all(zset: Zset, members: List[Bytes]) -> Zset
+  return members.reduce(zset) do |set, member| remove(set, member) end if members.size * 8 <= size(zset)
+
+  scores = members.reduce(zset.scores) do |all, member| all.delete(member) end
+  Zset(scores: scores, entries: zset.entries.select do |entry| scores.has_key?(entry.member) end)
 end
 
 ## The rank of a member from the lowest score, 0 first.

@@ -171,7 +171,7 @@ def zrem(call: Call) -> Outcome
     Held.Foreign -> wrong_type(call)
     Held.Missing -> reply(call, Reply.Integer(0))
     Held.Found(old) ->
-      kept = call.args.drop(1).reduce(old) do |zset, member| Zsets.remove(zset, member) end
+      kept = Zsets.remove_all(old, call.args.drop(1))
       removed = Zsets.size(old) - Zsets.size(kept)
       return reply(call, Reply.Integer(0)) if removed == 0
 

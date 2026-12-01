@@ -185,8 +185,8 @@ def decimal_value(parts: Parts) -> Float
 end
 
 # A hex float, `strtod`'s form: hex digits, an optional `.`, then an optional
-# binary exponent `p`. The mantissa is summed as a double, so a mantissa of
-# more than 53 bits may round once more than `strtod` does.
+# binary exponent `p`. The mantissa keeps its first 57 bits or so, so a
+# mantissa of more than 53 bits may round otherwise than `strtod` does.
 def hex_value(negative: Bool, body: String) -> Optional[Float]
   whole = digits_from(body, 0, 16)
   at = whole.length
@@ -201,12 +201,18 @@ def hex_value(negative: Bool, body: String) -> Optional[Float]
   power = exponent_at(body, at, "p")
   return none if power.none?
 
+  # Past 2^56 a digit only moves the binary point: it is dropped and counted.
   mantissa = 0.0
+  shift = power.unwrap! - 4 * fraction.length
   for c in "#{whole}#{fraction}".split("")
-    mantissa = mantissa * 16.0 + hex_digit(c).to_f
+    if mantissa < 72057594037927936.0
+      mantissa = mantissa * 16.0 + hex_digit(c).to_f
+    else
+      shift = shift + 4
+    end
   end
 
-  some(signed(negative, scaled(mantissa, power.unwrap! - 4 * fraction.length)))
+  some(signed(negative, scaled(mantissa, shift)))
 end
 
 # `x` times 2 to the `power`, one exact step at a time until it is 0 or inf.
@@ -237,10 +243,14 @@ def exponent_at(body: String, at: Int, mark: String) -> Optional[Int]
   return none if digits.empty? or digits.length != rest.length
 
   # Leading zeros do not count, and more than 5 digits is past any double.
+  significant = digits
+  while significant.length > 1 and significant.start_with?("0")
+    significant = significant.slice(1, significant.length - 1)
+  end
+
   value = 99999
-  trimmed = digits.to_i
-  if digits.length <= 5
-    value = trimmed.unwrap!
+  if significant.length <= 5
+    value = significant.to_i!
   end
 
   return some(0 - value) if body.slice(at + 1, 1) == "-"
