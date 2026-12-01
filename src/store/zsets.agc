@@ -44,14 +44,52 @@ def store(keyspace: Keyspace.Keyspace, key: Bytes, zset: Zset, now_ms: Int) -> K
   Keyspace.put(keyspace, key, Value.Ranked(zset.scores, zset.entries), now_ms)
 end
 
+## The keyspace with `zset` as a new value at the key, whatever it held and
+## whatever deadline it had (setKey, which the STORE commands use); an empty
+## sorted set removes the key.
+def replace(keyspace: Keyspace.Keyspace, key: Bytes, zset: Zset) -> Keyspace.Keyspace
+  return Keyspace.delete(keyspace, key) if zset.entries.empty?
+
+  scores = zset.scores.keys.reduce(zset.scores) do |all, member| all.put(member, settled(all.get(member, 0.0))) end
+  entries = zset.entries.map do |entry| Scored(score: settled(entry.score), member: entry.member) end
+  Keyspace.set(keyspace, key, Value.Ranked(scores, entries))
+end
+
+## The scores of the keys as inputs of ZUNION, ZINTER and ZDIFF: a sorted set,
+## a set (each member scores 1) or nothing for a missing key; none when a live
+## key holds another type.
+def sources(keyspace: Keyspace.Keyspace, keys: List[Bytes], now_ms: Int) -> Optional[List[Map[Bytes, Float]]]
+  found: List[Map[Bytes, Float]] = []
+  for key in keys
+    case Keyspace.get(keyspace, key, now_ms)
+      none -> found = found.push({})
+      some(value) ->
+        case value
+          Value.Ranked(scores, _) -> found = found.push(scores)
+          Value.Members(index, _) ->
+            found = found.push(index.keys.reduce({}) do |all, member| all.put(member, 1.0) end)
+          _ -> return none
+        end
+    end
+  end
+
+  some(found)
+end
+
+## The sorted set of the pairs, each member once, as they are (-0 stays):
+## what ZUNION answers. `replace` stores it.
+def from_scores(scores: Map[Bytes, Float]) -> Zset = Zset(scores: scores, entries: sorted(scores))
+
 def empty() -> Zset = Zset(scores: {}, entries: [])
 
 def size(zset: Zset) -> Int = zset.entries.size
 
 def score(zset: Zset, member: Bytes) -> Optional[Float] = zset.scores.get(member)
 
-## The sorted set with `member` at `score`, added or moved.
-def put(zset: Zset, member: Bytes, score: Float) -> Zset
+## The sorted set with `member` at `score`, added or moved. A score of -0 is
+## stored as 0, as a Redis listpack stores it.
+def put(zset: Zset, member: Bytes, given: Float) -> Zset
+  score = settled(given)
   case zset.scores.get(member)
     some(old) ->
       return zset if old == score
@@ -67,7 +105,7 @@ end
 def put_all(zset: Zset, pairs: List[Scored]) -> Zset
   return pairs.reduce(zset) do |set, pair| put(set, pair.member, pair.score) end if pairs.size * 8 <= size(zset)
 
-  scores = pairs.reduce(zset.scores) do |all, pair| all.put(pair.member, pair.score) end
+  scores = pairs.reduce(zset.scores) do |all, pair| all.put(pair.member, settled(pair.score)) end
   Zset(scores: scores, entries: sorted(scores))
 end
 
@@ -145,6 +183,12 @@ def compare_bytes(a: Bytes, b: Bytes) -> Int
 end
 
 private
+
+def settled(score: Float) -> Float
+  return 0.0 if score == 0.0
+
+  score
+end
 
 def insert(zset: Zset, member: Bytes, score: Float) -> Zset
   at = first_where(zset.entries) do |entry| before?(score, member, entry.score, entry.member) end

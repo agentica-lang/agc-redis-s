@@ -92,6 +92,7 @@ end
 def text(x: Float) -> Bytes
   return "inf".bytes if x == infinity()
   return "-inf".bytes if x == 0.0 - infinity()
+  return "-0".bytes if x == 0.0 and x.to_s.start_with?("-")
   return "0".bytes if x == 0.0
   return "#{x.floor}".bytes if x.abs <= 4611686018427387904.0 and x.floor.to_f == x
 
