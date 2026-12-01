@@ -100,6 +100,32 @@ def test_a_given_up_loan_does_not_hold_the_shard() -> Result[Void]
   stopped(rig)
 end
 
+# A chunk with WATCH and two transactions, on two shards then on one: each
+# EXEC lends from the shards of its keys, and the session that the connection
+# keeps leaves the transaction.
+def test_a_pipelined_transaction_on_two_shards() -> Result[Void]
+  rig = started()
+  keys = two_keys()
+  requests = [
+    ["WATCH".bytes, keys[0]],
+    ["MULTI".bytes],
+    ["SET".bytes, keys[0], "x".bytes],
+    ["SET".bytes, keys[1], "y".bytes],
+    ["EXEC".bytes],
+    ["MULTI".bytes],
+    ["GET".bytes, keys[1]],
+    ["EXEC".bytes],
+  ]
+
+  done = Connection.answer(rig.shards, Engine.start(fresh()), Engine.client(1), requests)
+  expected = "+OK\r\n+OK\r\n+QUEUED\r\n+QUEUED\r\n*2\r\n+OK\r\n+OK\r\n+OK\r\n+QUEUED\r\n*1\r\n$1\r\ny\r\n"
+  try Test.eq(done.reply.to_a, expected.bytes.to_a)
+  try Test.eq(done.client.session.multi, false)
+  try Test.eq(done.client.session.watched.size, 0)
+  try Test.eq(try get(rig.shards, 0, keys[0]), "$1\r\nx\r\n")
+  stopped(rig)
+end
+
 def started() -> Rig = started_with(2, 16, LEND_MS)
 
 def started_with(count: Int, capacity: Int, lend_ms: Int) -> Rig

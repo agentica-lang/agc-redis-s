@@ -94,7 +94,7 @@ def answer(shards: Shards, empty: Store, client: Client, requests: List[List[Byt
   who = client
   closing = false
   for argv in requests
-    route = Routes.route(shards.table, argv, shards.addresses.size)
+    route = Routes.route(shards.table, who.session, argv, shards.addresses.size)
     case route
       Route.One(id) ->
         if id != batch.shard

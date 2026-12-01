@@ -8,6 +8,7 @@
 ## the store ignores. A later feature adds a field with a default and a helper,
 ## and no handler changes.
 
+import Integer from "../resp/integer"
 import {Reply} from "../resp/reply"
 import {Session} from "../session/session"
 import {Databases, Size} from "../store/databases"
@@ -36,6 +37,8 @@ enum Keys
   Range(Int, Int, Int)
   ## The argument at this position counts the keys that follow it (SINTERCARD).
   Counted(Int)
+  ## The destination (the first argument), then `Counted` (ZUNIONSTORE).
+  Stored(Int)
   ## Only the size of each database (DBSIZE, INFO): `Call.sizes`.
   Sizes
   ## Every key of every database (FLUSHALL, SCAN).
@@ -75,6 +78,8 @@ struct Outcome
   change: Change = Change.Nothing
   replies: List[Reply] = []
   effects: List[Effect] = []
+  ## Keys of the selected database to watch (`WATCH`).
+  watch: List[Bytes] = []
 end
 
 ## `arity` counts the command name, as Redis does: 2 is exactly one argument,
@@ -99,6 +104,18 @@ def two_keys() -> Keys = Keys.Range(1, 2, 1)
 ## Every argument is a key.
 def all_keys() -> Keys = Keys.Range(1, -1, 1)
 
+## The keys of `argv` that `keys` names, in order, repeats kept.
+def keys_of(keys: Keys, argv: List[Bytes]) -> List[Bytes]
+  case keys
+    Keys.None -> []
+    Keys.Sizes -> []
+    Keys.Whole -> []
+    Keys.Range(first, last, step) -> spaced(argv, first, last, step)
+    Keys.Counted(at) -> counted(argv, at)
+    Keys.Stored(at) -> [argv[1]].concat(counted(argv, at))
+  end
+end
+
 def reply(call: Call, answer: Reply) -> Outcome = Outcome(session: call.session, replies: [answer])
 
 ## One reply and a new keyspace for the selected database: how a command that
@@ -115,6 +132,11 @@ end
 ## One reply and a new session state (`SELECT`, `CLIENT SETNAME`).
 def reply_with_session(call: Call, answer: Reply, session: Session) -> Outcome
   Outcome(session: session, replies: [answer])
+end
+
+## One reply, a new session, and keys to watch (`WATCH`).
+def reply_watching(call: Call, answer: Reply, session: Session, keys: List[Bytes]) -> Outcome
+  Outcome(session: session, replies: [answer], watch: keys)
 end
 
 ## One reply, then the server closes the connection.
@@ -140,3 +162,35 @@ end
 
 ## What a command answers when the key holds another type (Redis's `checkType`).
 def wrong_type(call: Call) -> Outcome = fail(call, "WRONGTYPE Operation against a key holding the wrong kind of value")
+
+private
+
+def spaced(argv: List[Bytes], first: Int, last: Int, step: Int) -> List[Bytes]
+  stop = last
+  if last < 0
+    stop = argv.size + last
+  end
+
+  found: List[Bytes] = []
+  at = first
+  while at <= stop and at < argv.size
+    found = found.push(argv[at])
+    at += step
+  end
+
+  found
+end
+
+# A count that is not a number or does not fit makes the handler fail before
+# it reads a key: no key, so the request runs on no data.
+def counted(argv: List[Bytes], at: Int) -> List[Bytes]
+  return [] if at >= argv.size
+
+  case Integer.parse(argv[at])
+    none -> []
+    some(count) ->
+      return [] if count < 1 or count >= argv.size - at
+
+      argv.drop(at + 1).take(count)
+  end
+end

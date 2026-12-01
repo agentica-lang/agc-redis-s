@@ -182,12 +182,15 @@ the field or the folder when it needs it.
   count as missing there, so no caller changes. The clock is read in
   `server/` only, so tests do not sleep.
 - Session (transactions, subscribed mode): `session/session.agc` holds the
-  pure `Session` struct (selected database, client name, library info). It is
-  an input (`Call.session`) and an output (`Outcome.session`), and the
-  connection keeps it: `MULTI` queues in it, and `EXEC` runs the queue on the
-  shards of its keys, lent together.
-- Touched keys: `WATCH` and the blocking commands need the keys a command
-  changed. The keyspace tracks dirty keys, or `Outcome.touched` lists them.
+  pure `Session` struct (selected database, client name, library info, the
+  transaction). It is an input (`Call.session`) and an output
+  (`Outcome.session`), and the connection keeps it: after `MULTI`,
+  `Runner.run` queues in it, and `EXEC` runs the queue on the shards of its
+  keys and of `WATCH`, lent together (`Routes.route` reads the session).
+- Touched keys: `Keyspace.watched` keeps a version of each watched key. The
+  runner registers the keys of `Outcome.watch` and gives a new version to each
+  watched key a command changed (`store/watches.agc`), so no handler knows
+  about `WATCH`. The blocking commands need the changed keys too.
 - Databases: `store/databases.agc` holds the 16 keyspaces. A handler sees the
   selected one as `Call.keyspace` and returns its new one; `commands/runner.agc`
   puts it back (`write`). `Call.databases` is all 16 to read, and `write_all`

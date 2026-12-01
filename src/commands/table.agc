@@ -31,6 +31,7 @@ import StringEdit from "strings/edit"
 import StringRead from "strings/read"
 import StringSet from "strings/set"
 import StringTimed from "strings/timed"
+import Transactions from "transactions"
 import Ttl from "ttl"
 import ZsetAlgebra from "zsets/algebra"
 import ZsetMembers from "zsets/members"
@@ -43,6 +44,7 @@ import ZsetScan from "zsets/scan"
 def build() -> Map[String, Command]
   rows = Connection.commands().concat(Client.commands())
   rows = rows.concat(Catalog.commands()).concat(Config.commands()).concat(Server.commands())
+  rows = rows.concat(Transactions.commands())
   rows = (
     rows.concat(StringRead.commands())
       .concat(StringSet.commands())

@@ -1,9 +1,11 @@
 ## A request on the keys of several shards runs on a store joined from their
 ## data: each shard lends some keys (or all), the request runs on the join, and
-## each shard takes back its part. A key keeps its deadline on the way.
+## each shard takes back its part. A key keeps its deadline and its watched
+## version on the way.
 
 import Keyspace from "../store/keyspace"
 import Slot from "slot"
+import Watches from "../store/watches"
 import {Databases} from "../store/databases"
 import {Value} from "../store/value"
 
@@ -12,11 +14,13 @@ def take(databases: Databases, keys: List[Bytes]) -> Databases
   Databases(spaces: databases.spaces.map do |space| taken(space, keys) end)
 end
 
-## `databases` with `keys` as `lent` has them now: changed, or gone.
-def give_back(databases: Databases, keys: List[Bytes], lent: Databases) -> Databases
+## `databases` with `keys` as `lent` has them now: changed, or gone. More than
+## `cap` watched keys in a database are forgotten, but `keys`
+## (`Watches.capped`).
+def give_back(databases: Databases, keys: List[Bytes], lent: Databases, cap: Int = Watches.WATCH_CAP) -> Databases
   spaces: List[Keyspace.Keyspace] = []
   for at in 0...databases.spaces.size
-    spaces = spaces.push(returned(databases.spaces[at], keys, lent.spaces[at]))
+    spaces = spaces.push(returned(databases.spaces[at], keys, lent.spaces[at], cap))
   end
 
   Databases(spaces: spaces)
@@ -53,10 +57,10 @@ def taken(space: Keyspace.Keyspace, keys: List[Bytes]) -> Keyspace.Keyspace
     end
   end
 
-  out
+  with_versions(out, space, keys)
 end
 
-def returned(space: Keyspace.Keyspace, keys: List[Bytes], lent: Keyspace.Keyspace) -> Keyspace.Keyspace
+def returned(space: Keyspace.Keyspace, keys: List[Bytes], lent: Keyspace.Keyspace, cap: Int) -> Keyspace.Keyspace
   out = space
   for key in keys
     out = Keyspace.delete(out, key)
@@ -66,7 +70,8 @@ def returned(space: Keyspace.Keyspace, keys: List[Bytes], lent: Keyspace.Keyspac
     end
   end
 
-  out
+  # Only here does a shard's map of watched keys grow.
+  Watches.capped(with_versions(out, lent, keys), keys, cap)
 end
 
 # The shards own other keys, so no key of `more` is in `space`: the entries go
@@ -77,7 +82,7 @@ def added(space: Keyspace.Keyspace, more: Keyspace.Keyspace) -> Keyspace.Keyspac
     entries = entries.put(key, more.entries[key])
   end
 
-  out = space.with(entries: entries)
+  out = with_versions(space.with(entries: entries), more, more.watched.keys)
   for key in more.deadlines.keys
     out = Keyspace.expire_at(out, key, more.deadlines[key])
   end
@@ -93,7 +98,30 @@ def owned(space: Keyspace.Keyspace, index: Int, count: Int) -> Keyspace.Keyspace
     end
   end
 
-  out
+  owned_versions = space.watched.keys.select do |key| Slot.shard_of(key, count) == index end
+  with_versions(out, space, owned_versions)
+end
+
+# `space` with the watched versions that `from` has of `keys` (a key that
+# `from` does not watch any more is not watched in `space` either), and the
+# greater clock of the two.
+def with_versions(space: Keyspace.Keyspace, from: Keyspace.Keyspace, keys: List[Bytes]) -> Keyspace.Keyspace
+  clock = space.watch_clock
+  if from.watch_clock > clock
+    clock = from.watch_clock
+  end
+
+  return space.with(watch_clock: clock) if space.watched.empty? and from.watched.empty?
+
+  versions = space.watched
+  for key in keys
+    case from.watched.get(key)
+      none -> versions = versions.delete(key)
+      some(version) -> versions = versions.put(key, version)
+    end
+  end
+
+  space.with(watched: versions, watch_clock: clock)
 end
 
 def with_entry(space: Keyspace.Keyspace, key: Bytes, value: Value, deadline: Optional[Int]) -> Keyspace.Keyspace

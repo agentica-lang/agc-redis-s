@@ -21,6 +21,13 @@ struct Keyspace
   ## A lower bound of the earliest deadline: while the clock has not passed it
   ## no key is due and `sweep` does nothing, without looking at the keys.
   next_due: Int = NEVER
+  ## The version of each key a client watches (`WATCH`), from `watch_clock`:
+  ## a command that changes the key gives it a new one, so EXEC sees the
+  ## change. A missing entry reads as 0, never a version, so an entry may be
+  ## dropped: its watchers then see a change.
+  watched: Map[Bytes, Int] = {}
+  ## The last version given; it only grows, so no version comes back.
+  watch_clock: Int = 0
 end
 
 ## The value of a key that is not expired.

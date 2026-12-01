@@ -113,7 +113,7 @@ Read `AGENTS.md` for the layout and how to add a command.
 | 3 | Strings | done |
 | 4 | Keys and expiry | done |
 | 5 | Hashes, lists, sets, sorted sets | in progress (hashes, lists and sets done; sorted sets: ZADD, ZINCRBY, ZREM, ZSCORE, ZMSCORE, ZCARD, ZCOUNT, ZLEXCOUNT, ZRANK, ZREVRANK, ZRANGE and its older forms, ZPOPMIN, ZPOPMAX, ZREMRANGEBYRANK, ZREMRANGEBYSCORE, ZREMRANGEBYLEX, ZUNION, ZINTER, ZDIFF and their STORE forms, ZRANDMEMBER, ZSCAN) |
-| 6 | Transactions, pub/sub | planned |
+| 6 | Transactions, pub/sub | in progress (transactions done: MULTI, EXEC, DISCARD, WATCH, UNWATCH) |
 | 7 | Blocking list commands | planned |
 | 8 | Compatibility and speed | in progress (speed numbers done) |
 

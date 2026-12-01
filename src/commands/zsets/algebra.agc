@@ -19,11 +19,9 @@ def commands() -> List[Command]
     Command(name: "zunion", arity: -3, handler: &zunion, keys: Keys.Counted(1)),
     Command(name: "zinter", arity: -3, handler: &zinter, keys: Keys.Counted(1)),
     Command(name: "zdiff", arity: -3, handler: &zdiff, keys: Keys.Counted(1)),
-    # No `keys`: `Keys` cannot name a destination and counted keys, so a STORE
-    # form locks every shard.
-    Command(name: "zunionstore", arity: -4, handler: &zunionstore),
-    Command(name: "zinterstore", arity: -4, handler: &zinterstore),
-    Command(name: "zdiffstore", arity: -4, handler: &zdiffstore),
+    Command(name: "zunionstore", arity: -4, handler: &zunionstore, keys: Keys.Stored(2)),
+    Command(name: "zinterstore", arity: -4, handler: &zinterstore, keys: Keys.Stored(2)),
+    Command(name: "zdiffstore", arity: -4, handler: &zdiffstore, keys: Keys.Stored(2)),
   ]
 end
 
