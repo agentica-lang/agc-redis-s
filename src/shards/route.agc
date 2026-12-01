@@ -1,9 +1,8 @@
 ## Where a request runs when the keys are split across shards.
 
 import Args from "../commands/args"
-import Integer from "../resp/integer"
 import Slot from "slot"
-import {Command, Keys} from "../commands/command"
+import {Command, Keys, keys_of} from "../commands/command"
 import {Session} from "../session/session"
 
 ## Where one request runs.
@@ -40,17 +39,6 @@ def route(table: Map[String, Command], session: Session, argv: List[Bytes], coun
   end
 end
 
-## The keys of `argv` that `keys` names, in order, repeats kept.
-def keys_of(keys: Keys, argv: List[Bytes]) -> List[Bytes]
-  case keys
-    Keys.None -> []
-    Keys.Sizes -> []
-    Keys.Whole -> []
-    Keys.Range(first, last, step) -> spaced(argv, first, last, step)
-    Keys.Counted(at) -> counted(argv, at)
-  end
-end
-
 private
 
 def queued(table: Map[String, Command], session: Session, name: String, count: Int) -> Route
@@ -63,6 +51,7 @@ def queued(table: Map[String, Command], session: Session, name: String, count: I
       some(command) ->
         case command.keys
           Keys.Whole -> return Route.Everything
+          # DBSIZE in the queue counts the lent data: all of it.
           Keys.Sizes -> return Route.Everything
           _ -> keys = keys.concat(keys_of(command.keys, argv))
         end
@@ -116,34 +105,4 @@ def by_shards(keys: List[Bytes], count: Int) -> Route
   return Route.One(first) if shards.size == 1
 
   Route.Many(shards.sort, Set.new(keys).to_a)
-end
-
-def spaced(argv: List[Bytes], first: Int, last: Int, step: Int) -> List[Bytes]
-  stop = last
-  if last < 0
-    stop = argv.size + last
-  end
-
-  found: List[Bytes] = []
-  at = first
-  while at <= stop and at < argv.size
-    found = found.push(argv[at])
-    at += step
-  end
-
-  found
-end
-
-# A count that is not a number or does not fit makes the handler fail before
-# it reads a key: no key, so the request runs on no data.
-def counted(argv: List[Bytes], at: Int) -> List[Bytes]
-  return [] if at >= argv.size
-
-  case Integer.parse(argv[at])
-    none -> []
-    some(count) ->
-      return [] if count < 1 or count >= argv.size - at
-
-      argv.drop(at + 1).take(count)
-  end
 end

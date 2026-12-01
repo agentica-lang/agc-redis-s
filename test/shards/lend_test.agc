@@ -13,7 +13,14 @@ def test_lent_and_split_data_comes_back_whole() -> Result[Void]
   back = Lend.give_back(databases, keys, Lend.take(databases, keys))
   try Test.eq(back, databases)
   parts = (0...3).to_a.map do |at| Lend.part_of(databases, at, 3) end
-  Test.eq(Lend.join(parts), databases)
+  try Test.eq(Lend.join(parts), databases)
+  # A key that the joined data stopped watching is not watched after either.
+  lent = Lend.take(databases, keys)
+  space = space_at(lent, 1)
+  dropped = with_space(lent, 1, space.with(watched: space.watched.delete("a".bytes)))
+  back_dropped = Lend.give_back(databases, keys, dropped)
+  try Test.eq(space_at(back_dropped, 1).watched.has_key?("a".bytes), false)
+  Test.eq(space_at(back_dropped, 1).watch_clock, space_at(databases, 1).watch_clock)
 end
 
 # a, b and c are on three shards of three; `gone` is watched but missing.
@@ -22,6 +29,6 @@ def sample() -> Databases
   space = Keyspace.set(space, "b".bytes, Value.Str("2".bytes))
   space = Keyspace.expire_at(Keyspace.set(space, "c".bytes, Value.Str("3".bytes)), "c".bytes, 5000)
   space = Watches.registered(space, ["a".bytes, "c".bytes, "gone".bytes])
-  space = Watches.touched(space, space, some(["a".bytes, "c".bytes]))
+  space = Watches.touched(space, space, some(["a".bytes, "c".bytes]), 0)
   with_space(fresh(), 1, space)
 end

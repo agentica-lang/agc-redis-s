@@ -120,6 +120,42 @@ def test_exec_fails_when_a_watched_key_changed() -> Result[Void]
   Test.eq(flushed, ["+OK", "+OK", "+OK", "+OK", "*-1"])
 end
 
+# A command that names no key (ZUNIONSTORE) changes only the keys whose value
+# changed; DEL of a key already expired at WATCH changes nothing; a watched key
+# deleted and set again to the same value has changed.
+def test_only_keys_that_changed_count() -> Result[Void]
+  other = run_steps([
+    Step(who: 0, words: ["SET", "a", "1"]),
+    Step(who: 0, words: ["WATCH", "a", "a"]),
+    Step(who: 0, words: ["WATCH", "a", "d"]),
+    Step(who: 1, words: ["ZADD", "z", "1", "m"]),
+    Step(who: 1, words: ["ZUNIONSTORE", "e", "1", "z"]),
+    Step(who: 0, words: ["MULTI"]),
+    Step(who: 0, words: ["EXEC"]),
+    Step(who: 0, words: ["WATCH", "d"]),
+    Step(who: 1, words: ["ZUNIONSTORE", "d", "1", "z"]),
+    Step(who: 0, words: ["MULTI"]),
+    Step(who: 0, words: ["EXEC"]),
+  ])
+
+  try Test.eq(other, ["+OK", "+OK", "+OK", ":1", ":1", "+OK", "*0", "+OK", ":1", "+OK", "*-1"])
+  gone = run_steps([
+    Step(who: 1, words: ["SET", "k", "v", "PX", "50"]),
+    Step(who: 0, words: ["WATCH", "k"], now_ms: 100),
+    Step(who: 1, words: ["DEL", "k"], now_ms: 100),
+    Step(who: 0, words: ["MULTI"], now_ms: 100),
+    Step(who: 0, words: ["EXEC"], now_ms: 100),
+    Step(who: 1, words: ["SET", "r", "1"]),
+    Step(who: 0, words: ["WATCH", "r"]),
+    Step(who: 1, words: ["DEL", "r"]),
+    Step(who: 1, words: ["SET", "r", "1"]),
+    Step(who: 0, words: ["MULTI"]),
+    Step(who: 0, words: ["EXEC"]),
+  ])
+
+  Test.eq(gone, ["+OK", "+OK", ":0", "+OK", "*0", "+OK", "+OK", ":1", "+OK", "+OK", "*-1"])
+end
+
 # A watched key that expires before EXEC counts as changed; UNWATCH and
 # DISCARD forget the watched keys.
 def test_expiry_unwatch_and_discard() -> Result[Void]

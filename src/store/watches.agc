@@ -1,34 +1,75 @@
 ## The versions of watched keys (`Keyspace.watched`). Handlers never see them
-## change: the runner registers the keys of WATCH and moves the versions of
+## change: the runner registers the keys of WATCH and gives a new version to
 ## the keys a command changed.
 
-import {Keyspace} from "keyspace"
+import Keyspace from "keyspace"
+
+## The most watched keys a keyspace keeps. Registering one more forgets them
+## all first, so the watchers of the forgotten keys see a change: EXEC fails
+## and the client retries, but the map stays small.
+WATCH_CAP = 10_000
 
 ## `space` with `keys` watched; a key watched before keeps its version.
-def registered(space: Keyspace, keys: List[Bytes]) -> Keyspace
+def registered(space: Keyspace.Keyspace, keys: List[Bytes]) -> Keyspace.Keyspace
   versions = space.watched
+  if versions.size + keys.size > WATCH_CAP
+    versions = {}
+  end
+
+  clock = space.watch_clock
   for key in keys
     if not versions.has_key?(key)
-      versions = versions.put(key, 0)
+      clock += 1
+      versions = versions.put(key, clock)
     end
   end
 
-  space.with(watched: versions)
+  space.with(watched: versions, watch_clock: clock)
 end
 
-## `after`, the keyspace a command made from `before`, with the versions of
-## `before`: a new one for each watched key of `keys` (none: every key, as
-## FLUSHDB and SWAPDB may change any) that is in either keyspace. A key that
-## is in neither did not change, as after DEL of a missing key.
-def touched(before: Keyspace, after: Keyspace, keys: Optional[List[Bytes]]) -> Keyspace
-  return after if before.watched.empty? and after.watched.empty?
+## Whether a command left the watched keys of a keyspace alone: none watched,
+## and the clock kept (a handler that builds a new keyspace, as FLUSHDB, loses
+## it).
+def quiet?(before: Keyspace.Keyspace, after: Keyspace.Keyspace) -> Bool
+  before.watched.empty? and after.watched.empty? and before.watch_clock == after.watch_clock
+end
 
+## `after`, the keyspace a command made from `before`, with the watched keys
+## and the clock of `before`, and a new version for each watched key that
+## changed. `keys` are the keys the command names: one changed when it is in
+## either keyspace, alive before or there after, so DEL of a missing or
+## expired key changes nothing. With none (FLUSHDB, SWAPDB, a command that
+## names no key), a key changed when its value or deadline differs. A key
+## that is gone loses its entry, which its watchers see as a change.
+def touched(
+  before: Keyspace.Keyspace,
+  after: Keyspace.Keyspace,
+  keys: Optional[List[Bytes]],
+  now_ms: Int,
+) -> Keyspace.Keyspace
   versions = before.watched
+  clock = before.watch_clock
   for key in keys.unwrap_or(before.watched.keys)
-    if versions.has_key?(key) and (before.entries.has_key?(key) or after.entries.has_key?(key))
-      versions = versions.put(key, versions[key] + 1)
+    if versions.has_key?(key) and changed?(before, after, key, keys.none?, now_ms)
+      if after.entries.has_key?(key)
+        clock += 1
+        versions = versions.put(key, clock)
+      else
+        versions = versions.delete(key)
+      end
     end
   end
 
-  after.with(watched: versions)
+  after.with(watched: versions, watch_clock: clock)
+end
+
+private
+
+def changed?(before: Keyspace.Keyspace, after: Keyspace.Keyspace, key: Bytes, compare: Bool, now_ms: Int) -> Bool
+  was = Keyspace.get(before, key, now_ms)
+  if compare
+    return was != Keyspace.get(after, key, now_ms) or Keyspace.deadline(before, key) != Keyspace.deadline(after, key)
+  end
+
+  was.some? or after.entries.has_key?(key)
 end

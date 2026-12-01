@@ -4,6 +4,7 @@
 ## against Redis 7.2 multi.c.
 
 import Keyspace from "../store/keyspace"
+import Watches from "../store/watches"
 import {Call, Command, Keys, Outcome, all_keys, fail, reply_watching, reply_with_session} from "command"
 import {Databases, space_at} from "../store/databases"
 import {Reply} from "../resp/reply"
@@ -55,14 +56,19 @@ end
 def watch(call: Call) -> Outcome
   return fail(call, "ERR WATCH inside MULTI is not allowed") if call.session.multi
 
+  # The runner registers the keys after this, the same way: pure, so the
+  # versions are the ones read here.
   db = call.session.db
-  seen = call.args.map do |key|
-    alive = Keyspace.get(call.keyspace, key, call.now_ms).some?
-    Watch(db: db, key: key, version: call.keyspace.watched.get(key, 0), alive: alive)
+  registered = Watches.registered(call.keyspace, call.args)
+  watched = call.session.watched
+  for key in call.args
+    if not watched.any? { |seen| seen.db == db and seen.key == key }
+      alive = Keyspace.get(call.keyspace, key, call.now_ms).some?
+      watched = watched.push(Watch(db: db, key: key, version: registered.watched[key], alive: alive))
+    end
   end
 
-  session = call.session.with(watched: call.session.watched.concat(seen))
-  reply_watching(call, Reply.Simple("OK"), session, call.args)
+  reply_watching(call, Reply.Simple("OK"), call.session.with(watched: watched), call.args)
 end
 
 def unwatch(call: Call) -> Outcome = reply_with_session(call, Reply.Simple("OK"), call.session.with(watched: []))

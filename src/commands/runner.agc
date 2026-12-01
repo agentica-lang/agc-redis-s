@@ -3,10 +3,9 @@
 ## server does something else: the task only keeps the `Store` they return.
 
 import Args from "args"
-import Routes from "../shards/route"
 import Transactions from "transactions"
 import Watches from "../store/watches"
-import {Call, Change, Command, Effect, Keys, Outcome} from "command"
+import {Call, Change, Command, Effect, Keys, Outcome, keys_of} from "command"
 import Dispatch from "dispatch"
 import {Client, Store} from "engine"
 import Generator from "../store/generator"
@@ -95,7 +94,7 @@ def run_now(
 
   outcome = Dispatch.execute(table, argv[0], call)
   applied = apply(store, session.db, outcome.change)
-  databases = versioned(table, store.databases, applied.databases, session.db, argv, outcome)
+  databases = versioned(table, store.databases, applied.databases, session.db, argv, outcome, now_ms)
   Ran(
     store: applied.with(databases: databases, seed: Generator.advance(first, now_ms)),
     client: client.with(session: outcome.session),
@@ -204,12 +203,16 @@ def versioned(
   db: Int,
   argv: List[Bytes],
   outcome: Outcome,
+  now_ms: Int,
 ) -> Databases
   databases = after
   case outcome.change
     Change.Nothing -> nil
-    Change.Keyspace(_) -> databases = touched(table, before, after, [db], argv)
-    Change.All(_) -> databases = touched(table, before, after, (0...before.spaces.size).to_a, argv)
+    Change.Keyspace(_) -> databases = touched(table, before, databases, db, argv, now_ms)
+    Change.All(_) ->
+      for at in 0...before.spaces.size
+        databases = touched(table, before, databases, at, argv, now_ms)
+      end
   end
 
   return databases if outcome.watch.empty?
@@ -217,25 +220,19 @@ def versioned(
   with_space(databases, db, Watches.registered(space_at(databases, db), outcome.watch))
 end
 
+# Most writes meet no watched key: they skip the lookup of their keys.
 def touched(
   table: Map[String, Command],
   before: Databases,
   after: Databases,
-  dbs: List[Int],
+  db: Int,
   argv: List[Bytes],
+  now_ms: Int,
 ) -> Databases
-  # Most writes meet no watched key: they skip the lookup of their keys.
-  busy = dbs.select do |db| not (space_at(before, db).watched.empty? and space_at(after, db).watched.empty?) end
-  return after if busy.empty?
+  return after if Watches.quiet?(space_at(before, db), space_at(after, db))
 
-  databases = after
   keys = changed_keys(table, argv)
-  for db in busy
-    space = Watches.touched(space_at(before, db), space_at(after, db), keys)
-    databases = with_space(databases, db, space)
-  end
-
-  databases
+  with_space(after, db, Watches.touched(space_at(before, db), space_at(after, db), keys, now_ms))
 end
 
 # The keys a command names (none: it may change any key).
@@ -246,7 +243,7 @@ def changed_keys(table: Map[String, Command], argv: List[Bytes]) -> Optional[Lis
       case command.keys
         Keys.Whole -> none
         Keys.Sizes -> none
-        _ -> some(Routes.keys_of(command.keys, argv))
+        _ -> some(keys_of(command.keys, argv))
       end
   end
 end

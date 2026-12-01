@@ -98,19 +98,26 @@ def owned(space: Keyspace.Keyspace, index: Int, count: Int) -> Keyspace.Keyspace
   with_versions(out, space, owned_versions)
 end
 
-# `space` with the watched versions that `from` has of `keys`.
+# `space` with the watched versions that `from` has of `keys` (a key that
+# `from` does not watch any more is not watched in `space` either), and the
+# greater clock of the two.
 def with_versions(space: Keyspace.Keyspace, from: Keyspace.Keyspace, keys: List[Bytes]) -> Keyspace.Keyspace
-  return space if from.watched.empty?
+  clock = space.watch_clock
+  if from.watch_clock > clock
+    clock = from.watch_clock
+  end
+
+  return space.with(watch_clock: clock) if space.watched.empty? and from.watched.empty?
 
   versions = space.watched
   for key in keys
     case from.watched.get(key)
-      none -> nil
+      none -> versions = versions.delete(key)
       some(version) -> versions = versions.put(key, version)
     end
   end
 
-  space.with(watched: versions)
+  space.with(watched: versions, watch_clock: clock)
 end
 
 def with_entry(space: Keyspace.Keyspace, key: Bytes, value: Value, deadline: Optional[Int]) -> Keyspace.Keyspace
