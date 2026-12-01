@@ -12,11 +12,13 @@ end
 # word ("ERR": ERR value is not a valid float). Integers up to 2^62 print whole,
 # the rest in fpconv's form: plain up to 7 zeros past the digits, then
 # exponents. One known difference stays: Redis's Grisu2 digits are not always
-# the shortest (1.51834e+21 prints as 1518339999999999900000 there; this prints the first).
+# the shortest (1.51834e+21 prints as 1518339999999999900000 there; this prints
+# the first). One row is not a ZSCORE: -0 reads as -0 and prints so, as ZADD
+# INCR answers it, though the stored score is 0 (store/zsets.agc).
 def test_scores_read_and_print_as_redis() -> Result[Void]
   cases = [
     ["0.1", "0.1"],
-    ["-0", "0"],
+    ["-0", "-0"],
     ["3", "3"],
     ["1e17", "100000000000000000"],
     ["4.6e18", "4600000000000000000"],
