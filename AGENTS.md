@@ -15,7 +15,8 @@ src/
                      (the chunks of one connection to requests)
   store/             PURE. The data: value.agc (one variant per data type),
                      keyspace.agc (key to value); one file per data type
-                     (hash.agc, list.agc, set.agc, zset.agc) when it lands
+                     (hashes.agc, lists.agc, sets.agc, zsets.agc); score.agc
+                     (how Redis reads and prints a sorted set score)
   commands/          PURE. command.agc (Command, Call, Outcome and the
                      helpers that build an Outcome), table.agc (all rows),
                      dispatch.agc (name, arity, call the handler), one file

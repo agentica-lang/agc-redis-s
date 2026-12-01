@@ -26,14 +26,26 @@
 ## to pick by position, which SPOP and SRANDMEMBER need. Removing a member moves
 ## the last one into its slot. A set is never empty (store/sets.agc).
 ##
+## A sorted set is `Ranked`: the member to its score, and the entries in order
+## of score, then member bytes, as Redis orders them. A member costs one `Map`
+## step to find its score and a binary search for its rank. A sorted set is
+## never empty (store/zsets.agc).
+##
 ## The string helpers below answer for a string only; a command checks the
 ## variant first (`string?`) and answers WRONGTYPE for the others.
+## One entry of a sorted set.
+struct Scored
+  score: Float
+  member: Bytes
+end
+
 enum Value
   Str(Bytes)
   Appended(List[Bytes], Int)
   Hash(Map[Bytes, Bytes])
   Deque(Map[Int, Bytes], Int)
   Members(Map[Bytes, Int], Map[Int, Bytes])
+  Ranked(Map[Bytes, Float], List[Scored])
 end
 
 ## The name `TYPE` and `SCAN ... TYPE` use.
@@ -44,6 +56,7 @@ def type_name(value: Value) -> String
     Value.Hash(_) -> "hash"
     Value.Deque(_, _) -> "list"
     Value.Members(_, _) -> "set"
+    Value.Ranked(_, _) -> "zset"
   end
 end
 
@@ -58,6 +71,7 @@ def joined_text(value: Value) -> Bytes
     Value.Hash(_) -> "".bytes
     Value.Deque(_, _) -> "".bytes
     Value.Members(_, _) -> "".bytes
+    Value.Ranked(_, _) -> "".bytes
   end
 end
 
@@ -69,6 +83,7 @@ def value_size(value: Value) -> Int
     Value.Hash(_) -> 0
     Value.Deque(_, _) -> 0
     Value.Members(_, _) -> 0
+    Value.Ranked(_, _) -> 0
   end
 end
 
@@ -86,6 +101,7 @@ def with_more(value: Value, more: Bytes) -> Value
     Value.Hash(_) -> value
     Value.Deque(_, _) -> value
     Value.Members(_, _) -> value
+    Value.Ranked(_, _) -> value
   end
 end
 
@@ -97,5 +113,6 @@ def pending?(value: Value) -> Bool
     Value.Hash(_) -> false
     Value.Deque(_, _) -> false
     Value.Members(_, _) -> false
+    Value.Ranked(_, _) -> false
   end
 end

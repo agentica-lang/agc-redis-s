@@ -24,7 +24,7 @@ IMPURE_NAMES = [
     "Listener", "Time", "Random", "Task", "Channel", "ATS", "Profile",
     "LogRegistry", "HTTP", "HttpClient", "HttpServer", "puts", "print",
 ]
-PURE_STD = ["binary", "cookie", "eag", "html", "mime", "option_parser", "regex", "toml", "uri", "utc"]
+PURE_STD = ["binary", "cookie", "eag", "html", "mime", "option_parser", "regex", "toml", "uri"]
 IMPURE_SUBTREE = "src/server"
 
 NAME_RE = re.compile(r"\b(%s)\b" % "|".join(IMPURE_NAMES))
