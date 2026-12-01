@@ -43,8 +43,9 @@ def parse_csv(text):
     return {row[0]: (float(row[1]), float(row[4])) for row in rows}
 
 
-def table(results, mode_names):
-    """`results` maps (server, mode, test) to the (rps, p50) of each run; one row per test and mode, the medians."""
+def table(results, mode_names, runs):
+    """`results` maps (server, mode, test) to the (rps, p50) of each run; one row per test and mode, the medians.
+    A case that lost a run on either server is left out."""
     lines = [
         "| Command | Flags | agc-redis-s req/s | Redis req/s | Ratio | agc-redis-s p50 ms | Redis p50 ms |",
         "|---|---|--:|--:|--:|--:|--:|",
@@ -55,11 +56,11 @@ def table(results, mode_names):
             tests.append(test)
     for mode in mode_names:
         for test in tests:
-            runs = [results.get((server, mode, test)) for server in SERVERS]
-            if not all(runs):
+            cases = [results.get((server, mode, test)) for server in SERVERS]
+            if any(case is None or len(case) < runs for case in cases):
                 continue
             (ours_rps, ours_p50), (redis_rps, redis_p50) = [
-                (statistics.median(r for r, _ in run), statistics.median(p for _, p in run)) for run in runs
+                (statistics.median(r for r, _ in case), statistics.median(p for _, p in case)) for case in cases
             ]
             lines.append(
                 "| %s | %s | %.0f | %.0f | %.2f | %.3f | %.3f |"
@@ -82,10 +83,29 @@ def read_reply(port, reply):
     if line.startswith(b"*"):
         return [read_reply(port, reply) for _ in range(int(line[1:]))]
     if line.startswith(b"$"):
-        data = reply.read(int(line[1:]))
+        size = int(line[1:])
+        if size < 0:
+            return None
+        data = reply.read(size)
         reply.readline()
         return data
     return line[1:]
+
+
+def config_value(port, name):
+    """CONFIG GET of one parameter, or "?" when that Redis does not know it."""
+    reply = command(port, b"CONFIG", b"GET", name.encode())
+    return reply[1].decode() if len(reply) == 2 else "?"
+
+
+def flushall(port):
+    """FLUSHALL; False, with a report, when the server does not answer."""
+    try:
+        command(port, b"FLUSHALL")
+        return True
+    except (OSError, RuntimeError) as error:
+        print("port %d, FLUSHALL: %s" % (port, error), file=sys.stderr)
+        return False
 
 
 def benchmark(port, args):
@@ -99,7 +119,10 @@ def benchmark(port, args):
             check=True,
         ).stdout
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        print("port %d, %s: %s %s" % (port, " ".join(args), error, error.stderr or ""), file=sys.stderr)
+        stderr = error.stderr or ""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        print("port %d, %s: %s %s" % (port, " ".join(args), error, stderr), file=sys.stderr)
         return {}
     return parse_csv(out)
 
@@ -159,8 +182,7 @@ def main():
     if b"\r\ndb" in b"\r\n" + command(options.redis_port, b"INFO", b"keyspace"):
         sys.exit("the Redis on port %d holds keys; use an empty one, the bench runs FLUSHALL" % options.redis_port)
     settings = ", ".join(
-        "%s %r" % (name, command(options.redis_port, b"CONFIG", b"GET", name.encode())[1].decode())
-        for name in ("save", "appendonly", "io-threads")
+        "%s %r" % (name, config_value(options.redis_port, name)) for name in ("save", "appendonly", "io-threads")
     )
     header = [
         "- Machine: %s" % machine(),
@@ -177,17 +199,18 @@ def main():
         for _ in range(options.runs):
             for mode, args in mode_list:
                 for name in SERVERS:
-                    command(ports[name], b"FLUSHALL")
+                    if not flushall(ports[name]):
+                        continue
                     for test, row in benchmark(ports[name], args).items():
                         results.setdefault((name, mode, test), []).append(row)
     finally:
         server.stop()
-        command(options.redis_port, b"FLUSHALL")
+        flushall(options.redis_port)
     print("\n".join(header))
     print("- Load average (1 min): %.1f before, %.1f after; the median of %d runs per case; %.0f s in all" % (
         load, os.getloadavg()[0], options.runs, time.time() - started))
     print()
-    print(table(results, [mode for mode, _ in mode_list]))
+    print(table(results, [mode for mode, _ in mode_list], options.runs))
 
 
 if __name__ == "__main__":

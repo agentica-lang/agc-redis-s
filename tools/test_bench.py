@@ -15,7 +15,7 @@ class BenchTest(unittest.TestCase):
                 for test, row in bench.parse_csv(CSV % (rps, p50)).items():
                     results.setdefault((server, "-c 50", test), []).append(row)
         self.assertEqual(
-            bench.table(results, ["-c 50"]).splitlines()[2], "| SET | -c 50 | 200 | 400 | 0.50 | 0.700 | 0.300 |"
+            bench.table(results, ["-c 50"], 3).splitlines()[2], "| SET | -c 50 | 200 | 400 | 0.50 | 0.700 | 0.300 |"
         )
 
 

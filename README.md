@@ -51,8 +51,10 @@ Redis.
   redis-benchmark 8.0.2.
 - 50 clients. Without a pipeline: 20,000 requests per test. With
   `-P 16`: 100,000. One key per test (no `-r`).
-- Each case ran 3 times, the two servers in turn, each after a `FLUSHALL`;
-  the table shows the median.
+- Each case ran 3 times, the two servers in turn (agc-redis-s first), each
+  after a `FLUSHALL`; the table shows the median.
+- The setups are not the same: agc-redis-s may use all 8 threads, Redis
+  answers on one.
 - The machine also runs 2 CI runners and other work (load near 6 on its
   8 threads most of the time). That work was paused for the run: the load
   was 0.7 before and 1.7 after. Take the numbers as a guide, not as exact.
