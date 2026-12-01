@@ -38,7 +38,8 @@ test/                unit tests of pure logic, the same path as the source;
 integration/         a smoke test and a stress test of the real binary
                      (Python, standard library only)
 tools/               check_purity.py and its tests (Python, standard library);
-                     bench.py, a redis-benchmark load run against a local server
+                     bench.py (`make bench`), redis-benchmark against this
+                     server and an empty running Redis, the same flags
 ```
 
 ## Rules
@@ -116,7 +117,8 @@ tools/               check_purity.py and its tests (Python, standard library);
 - `make check` (purity, `agentica check`, lint), `make fmt-check`,
   `make test` (the tests of `test/` and `tools/`), `make integration`
   (the smoke and stress tests). `agentica fmt src test`
-  fixes formatting.
+  fixes formatting. `make bench REDIS_PORT=N` compares the speed with an empty
+  Redis already running on that port (the numbers in `README.md`).
 
 ## How a command travels
 
