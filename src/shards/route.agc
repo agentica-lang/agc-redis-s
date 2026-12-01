@@ -28,7 +28,7 @@ end
 ## sends to the shard.
 def route(table: Map[String, Command], session: Session, argv: List[Bytes], count: Int) -> Route
   name = Args.lower(argv[0])
-  return queued(table, session, name, count) if session.multi
+  return queued(table, session, name, argv.size, count) if session.multi
 
   case table.get(name)
     none -> Route.Local
@@ -41,8 +41,9 @@ end
 
 private
 
-def queued(table: Map[String, Command], session: Session, name: String, count: Int) -> Route
-  return Route.Local if name != "exec" or session.refused
+# An EXEC with arguments is refused before it reads a key.
+def queued(table: Map[String, Command], session: Session, name: String, words: Int, count: Int) -> Route
+  return Route.Local if name != "exec" or words != 1 or session.refused
 
   keys = session.watched.map do |seen| seen.key end
   for argv in session.queued

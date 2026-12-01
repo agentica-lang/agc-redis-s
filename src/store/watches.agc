@@ -4,18 +4,12 @@
 
 import Keyspace from "keyspace"
 
-## The most watched keys a keyspace keeps. Registering one more forgets them
-## all first, so the watchers of the forgotten keys see a change: EXEC fails
-## and the client retries, but the map stays small.
+## The most watched keys a keyspace keeps (`capped`).
 WATCH_CAP = 10_000
 
 ## `space` with `keys` watched; a key watched before keeps its version.
 def registered(space: Keyspace.Keyspace, keys: List[Bytes]) -> Keyspace.Keyspace
   versions = space.watched
-  if versions.size + keys.size > WATCH_CAP
-    versions = {}
-  end
-
   clock = space.watch_clock
   for key in keys
     if not versions.has_key?(key)
@@ -25,6 +19,15 @@ def registered(space: Keyspace.Keyspace, keys: List[Bytes]) -> Keyspace.Keyspace
   end
 
   space.with(watched: versions, watch_clock: clock)
+end
+
+## `space`, forgetting every watched key when it has more than `cap`: their
+## watchers see a change (EXEC fails once and the client retries), and the map
+## of keys that nobody watches any more stays small. The clock stays.
+def capped(space: Keyspace.Keyspace, cap: Int = WATCH_CAP) -> Keyspace.Keyspace
+  return space if space.watched.size <= cap
+
+  space.with(watched: {})
 end
 
 ## Whether a command left the watched keys of a keyspace alone: none watched,
@@ -68,7 +71,12 @@ private
 def changed?(before: Keyspace.Keyspace, after: Keyspace.Keyspace, key: Bytes, compare: Bool, now_ms: Int) -> Bool
   was = Keyspace.get(before, key, now_ms)
   if compare
-    return was != Keyspace.get(after, key, now_ms) or Keyspace.deadline(before, key) != Keyspace.deadline(after, key)
+    now = Keyspace.get(after, key, now_ms)
+    # Missing or expired on both sides: no logical change, as Redis's
+    # `touchAllWatchedKeysInDb` says of an expired key.
+    return false if was.none? and now.none?
+
+    return was != now or Keyspace.deadline(before, key) != Keyspace.deadline(after, key)
   end
 
   was.some? or after.entries.has_key?(key)

@@ -5,6 +5,7 @@
 
 import Keyspace from "../store/keyspace"
 import Slot from "slot"
+import Watches from "../store/watches"
 import {Databases} from "../store/databases"
 import {Value} from "../store/value"
 
@@ -13,11 +14,12 @@ def take(databases: Databases, keys: List[Bytes]) -> Databases
   Databases(spaces: databases.spaces.map do |space| taken(space, keys) end)
 end
 
-## `databases` with `keys` as `lent` has them now: changed, or gone.
-def give_back(databases: Databases, keys: List[Bytes], lent: Databases) -> Databases
+## `databases` with `keys` as `lent` has them now: changed, or gone. More than
+## `cap` watched keys in a database are forgotten (`Watches.capped`).
+def give_back(databases: Databases, keys: List[Bytes], lent: Databases, cap: Int = Watches.WATCH_CAP) -> Databases
   spaces: List[Keyspace.Keyspace] = []
   for at in 0...databases.spaces.size
-    spaces = spaces.push(returned(databases.spaces[at], keys, lent.spaces[at]))
+    spaces = spaces.push(returned(databases.spaces[at], keys, lent.spaces[at], cap))
   end
 
   Databases(spaces: spaces)
@@ -57,7 +59,7 @@ def taken(space: Keyspace.Keyspace, keys: List[Bytes]) -> Keyspace.Keyspace
   with_versions(out, space, keys)
 end
 
-def returned(space: Keyspace.Keyspace, keys: List[Bytes], lent: Keyspace.Keyspace) -> Keyspace.Keyspace
+def returned(space: Keyspace.Keyspace, keys: List[Bytes], lent: Keyspace.Keyspace, cap: Int) -> Keyspace.Keyspace
   out = space
   for key in keys
     out = Keyspace.delete(out, key)
@@ -67,7 +69,8 @@ def returned(space: Keyspace.Keyspace, keys: List[Bytes], lent: Keyspace.Keyspac
     end
   end
 
-  with_versions(out, lent, keys)
+  # Only here does a shard's map of watched keys grow.
+  Watches.capped(with_versions(out, lent, keys), cap)
 end
 
 # The shards own other keys, so no key of `more` is in `space`: the entries go

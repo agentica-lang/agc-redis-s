@@ -153,7 +153,26 @@ def test_only_keys_that_changed_count() -> Result[Void]
     Step(who: 0, words: ["EXEC"]),
   ])
 
-  Test.eq(gone, ["+OK", "+OK", ":0", "+OK", "*0", "+OK", "+OK", ":1", "+OK", "+OK", "*-1"])
+  try Test.eq(gone, ["+OK", "+OK", ":0", "+OK", "*0", "+OK", "+OK", ":1", "+OK", "+OK", "*-1"])
+  # The watched entry of r goes when r is deleted; a new WATCH of r by the
+  # other client gets a new version, never the first client's.
+  again = run_steps([
+    Step(who: 0, words: ["SET", "r", "1"]),
+    Step(who: 0, words: ["WATCH", "r"]),
+    Step(who: 1, words: ["DEL", "r"]),
+    Step(who: 1, words: ["WATCH", "r"]),
+    Step(who: 0, words: ["MULTI"]),
+    Step(who: 0, words: ["EXEC"]),
+    Step(who: 1, words: ["MULTI"]),
+    Step(who: 1, words: ["EXEC"]),
+    Step(who: 0, words: ["SET", "k", "v", "PX", "50"]),
+    Step(who: 0, words: ["WATCH", "k"], now_ms: 100),
+    Step(who: 1, words: ["FLUSHDB"], now_ms: 100),
+    Step(who: 0, words: ["MULTI"], now_ms: 100),
+    Step(who: 0, words: ["EXEC"], now_ms: 100),
+  ])
+
+  Test.eq(again, ["+OK", "+OK", ":1", "+OK", "+OK", "*-1", "+OK", "*0", "+OK", "+OK", "+OK", "+OK", "*0"])
 end
 
 # A watched key that expires before EXEC counts as changed; UNWATCH and
