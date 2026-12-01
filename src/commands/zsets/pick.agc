@@ -62,37 +62,55 @@ end
 
 ## The entries of a range command in reply order: highest first when
 ## `reverse`, then `offset` skipped and at most `limit` (all when negative). A
-## negative offset names nothing.
+## negative offset names nothing. A range by rank has no LIMIT (ZRANGE refuses
+## one but `LIMIT n -1`, whose offset Redis ignores).
 def entries(zset: Zset, pick: Pick, reverse: Bool, offset: Int, limit: Int) -> List[Scored]
-  return [] if offset < 0
+  case pick
+    Pick.Ranks(_, _) -> return in_order(zset, pick, reverse)
+    _ -> return [] if offset < 0
+  end
 
-  ordered = in_order(zset, pick, reverse).drop(offset)
-  return ordered if limit < 0
+  found = case pick
+    Pick.Members(min, max) -> walked(zset, min, max, reverse, offset)
+    _ -> in_order(zset, pick, reverse).drop(offset)
+  end
 
-  ordered.take(limit)
+  return found if limit < 0
+
+  found.take(limit)
 end
 
 private
 
-# Backwards by member, Redis starts from the last entry at or below the max
-# and walks down while the entries stay at or above the min.
-def in_order(zset: Zset, pick: Pick, reverse: Bool) -> List[Scored]
-  case pick
-    Pick.Members(min, max) ->
-      return forward(zset, pick, false) if not reverse
+# By member, Redis steps `offset` entries from the first one in range (the last
+# one when `reverse`) without looking at them, then takes entries while they
+# stay at or below the max (at or above the min). With members of different
+# scores the skipped ones may be out of range; this walks the same way.
+def walked(zset: Zset, min: Edge, max: Edge, reverse: Bool, offset: Int) -> List[Scored]
+  size = Zsets.size(zset)
+  if not reverse
+    case Lex.first_in(zset.entries, min, max)
+      none -> return []
+      some(first) ->
+        start = first + offset
+        return [] if start >= size
 
-      case Lex.last_in(zset.entries, min, max)
-        none -> []
-        some(last) ->
-          count = Lex.run_down(zset.entries, last, min)
-          Zsets.between(zset, last - count + 1, last + 1).reverse
-      end
+        return Zsets.between(zset, start, start + Lex.run_up(zset.entries, start, max))
+    end
+  end
 
-    _ -> forward(zset, pick, reverse)
+  case Lex.last_in(zset.entries, min, max)
+    none -> []
+    some(last) ->
+      start = last - offset
+      return [] if start < 0
+
+      count = Lex.run_down(zset.entries, start, min)
+      Zsets.between(zset, start - count + 1, start + 1).reverse
   end
 end
 
-def forward(zset: Zset, pick: Pick, reverse: Bool) -> List[Scored]
+def in_order(zset: Zset, pick: Pick, reverse: Bool) -> List[Scored]
   run = cut(zset, pick, reverse)
   found = Zsets.between(zset, run.from, run.to)
   return found.reverse if reverse

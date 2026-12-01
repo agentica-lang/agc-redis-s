@@ -100,7 +100,7 @@ def ranged(call: Call, start: Ask) -> Outcome
         ask = ask.with(by: By.Rank)
       end
 
-      if ask.by == By.Rank and (ask.offset != 0 or ask.limit != -1)
+      if ask.by == By.Rank and ask.limit != -1
         return fail(call, "ERR syntax error, LIMIT is only supported in combination with either BYSCORE or BYLEX")
       end
 

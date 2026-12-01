@@ -55,7 +55,8 @@ end
 
 ## The position of the first entry in the range (zzlFirstInLexRange): the
 ## first one at or above `min`, if it is also at or below `max`. A list walk,
-## as Redis's listpack does, so members of different scores answer as there.
+## as Redis's listpack does (a set of up to 128 short members), so members of
+## different scores answer as there; Redis's skiplist of a bigger set may not.
 def first_in(entries: List[Scored], min: Edge, max: Edge) -> Optional[Int]
   return none if not may_hold?(entries, min, max)
 

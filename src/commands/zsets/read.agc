@@ -1,7 +1,7 @@
 ## ZSCORE, ZMSCORE, ZCARD, ZCOUNT, ZLEXCOUNT, ZRANK and ZREVRANK (Redis 8
-## t_zset.c). A
-## missing key answers as an empty sorted set. ZCOUNT and ZLEXCOUNT read their
-## bounds before they look at the key, so a bad bound wins over WRONGTYPE.
+## t_zset.c). A missing key answers as an empty sorted set. ZCOUNT and
+## ZLEXCOUNT read their bounds before they look at the key, so a bad bound wins
+## over WRONGTYPE.
 
 import Args from "../args"
 import Errors from "../errors"

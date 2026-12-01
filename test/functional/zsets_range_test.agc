@@ -36,6 +36,7 @@ def test_ranges_by_rank_and_score() -> Result[Void]
     ["ZREVRANGEBYSCORE", "z", "(3", "-inf", "LIMIT", "1", "2"],
     ["ZRANGE", "z", "0", "-1", "LIMIT", "0", "1"],
     ["ZRANGE", "z", "0", "-1", "LIMIT", "0", "-1"],
+    ["ZRANGE", "z", "0", "-1", "LIMIT", "5", "-1"],
     ["ZRANGE", "z", "0", "-1", "BYSCORE", "BYLEX"],
     ["ZRANGE", "z", "0", "-1", "REV", "REV"],
     ["ZRANGEBYSCORE", "z", "1", "3", "REV"],
@@ -56,6 +57,7 @@ def test_ranges_by_rank_and_score() -> Result[Void]
     "*8\r\n$1\r\na\r\n$1\r\n1\r\n$2\r\naa\r\n$1\r\n1\r\n$1\r\nb\r\n$1\r\n2\r\n$1\r\nc\r\n$1\r\n3",
     "*2\r\n$2\r\naa\r\n$1\r\na",
     "-ERR syntax error, LIMIT is only supported in combination with either BYSCORE or BYLEX",
+    "*9\r\n$3\r\nbot\r\n$2\r\nz0\r\n$1\r\na\r\n$2\r\naa\r\n$1\r\nb\r\n$1\r\nc\r\n$1\r\nd\r\n$1\r\ne\r\n$3\r\ntop",
     "*9\r\n$3\r\nbot\r\n$2\r\nz0\r\n$1\r\na\r\n$2\r\naa\r\n$1\r\nb\r\n$1\r\nc\r\n$1\r\nd\r\n$1\r\ne\r\n$3\r\ntop",
     SYNTAX, SYNTAX, SYNTAX, NOT_INT, NOT_INT, NOT_A_BOUND, "*0",
   ]
@@ -86,6 +88,10 @@ def test_ranges_by_member() -> Result[Void]
     ["ZADD", "walk", "0", "a", "1", "y", "2", "c"],
     ["ZRANGEBYLEX", "walk", "[b", "[c"],
     ["ZLEXCOUNT", "walk", "[b", "[c"],
+    ["ZADD", "w", "0", "a", "1", "z", "2", "b", "3", "y", "4", "c"],
+    ["ZRANGEBYLEX", "w", "[a", "[c", "LIMIT", "2", "1"],
+    ["ZRANGEBYLEX", "w", "[a", "[c", "LIMIT", "1", "5"],
+    ["ZREVRANGEBYLEX", "w", "[c", "[a", "LIMIT", "1", "5"],
   ])
 
   want = [
@@ -93,7 +99,7 @@ def test_ranges_by_member() -> Result[Void]
     "*3\r\n$1\r\nb\r\n$1\r\nc\r\n$1\r\nd", "*2\r\n$1\r\nd\r\n$1\r\ne", "*0", "*3\r\n$1\r\ne\r\n$1\r\nd\r\n$1\r\nc",
     "*3\r\n$1\r\ne\r\n$1\r\nd\r\n$1\r\nc", ":3",
     "-ERR syntax error, WITHSCORES not supported in combination with BYLEX", NOT_A_LEX, NOT_A_LEX, ":4", "*0", ":4",
-    "*0", ":3", "*0", ":0",
+    "*0", ":3", "*0", ":0", ":5", "*1\r\n$1\r\nb", "*0", "*4\r\n$1\r\ny\r\n$1\r\nb\r\n$1\r\nz\r\n$1\r\na",
   ]
 
   Test.eq(got, joined(want))
