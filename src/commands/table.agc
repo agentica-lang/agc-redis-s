@@ -33,7 +33,9 @@ import StringSet from "strings/set"
 import StringTimed from "strings/timed"
 import Ttl from "ttl"
 import ZsetMembers from "zsets/members"
+import ZsetRange from "zsets/range"
 import ZsetRead from "zsets/read"
+import ZsetRemove from "zsets/remove"
 
 def build() -> Map[String, Command]
   rows = Connection.commands().concat(Client.commands())
@@ -66,6 +68,8 @@ def build() -> Map[String, Command]
       .concat(SetAlgebra.commands())
       .concat(ZsetMembers.commands())
       .concat(ZsetRead.commands())
+      .concat(ZsetRange.commands())
+      .concat(ZsetRemove.commands())
   )
 
   rows.reduce({}) do |table, row| table.put(row.name, row) end

@@ -1,9 +1,11 @@
-## ZSCORE, ZMSCORE, ZCARD, ZCOUNT, ZRANK and ZREVRANK (Redis 8 t_zset.c). A
-## missing key answers as an empty sorted set. ZCOUNT reads its bounds before
-## it looks at the key, so a bad bound wins over WRONGTYPE.
+## ZSCORE, ZMSCORE, ZCARD, ZCOUNT, ZLEXCOUNT, ZRANK and ZREVRANK (Redis 8
+## t_zset.c). A
+## missing key answers as an empty sorted set. ZCOUNT and ZLEXCOUNT read their
+## bounds before they look at the key, so a bad bound wins over WRONGTYPE.
 
 import Args from "../args"
 import Errors from "../errors"
+import Lex from "../../store/lex"
 import {Call, Command, Outcome, fail, one_key, reply, wrong_arity, wrong_type} from "../command"
 import {Reply} from "../../resp/reply"
 import Score from "../../store/score"
@@ -16,6 +18,7 @@ def commands() -> List[Command]
     Command(name: "zmscore", arity: -3, handler: &zmscore, keys: one_key()),
     Command(name: "zcard", arity: 2, handler: &zcard, keys: one_key()),
     Command(name: "zcount", arity: 4, handler: &zcount, keys: one_key()),
+    Command(name: "zlexcount", arity: 4, handler: &zlexcount, keys: one_key()),
     Command(name: "zrank", arity: -3, handler: &zrank, keys: one_key()),
     Command(name: "zrevrank", arity: -3, handler: &zrevrank, keys: one_key()),
   ]
@@ -55,6 +58,24 @@ def zcount(call: Call) -> Outcome
         Held.Foreign -> wrong_type(call)
         Held.Missing -> reply(call, Reply.Integer(0))
         Held.Found(zset) -> reply(call, Reply.Integer(Zsets.count(zset, span)))
+      end
+  end
+end
+
+# From the first member in range, the members that stay at or below the max
+# (zsetLexCount on a listpack).
+def zlexcount(call: Call) -> Outcome
+  min = Lex.parse(call.args[1])
+  max = Lex.parse(call.args[2])
+  return fail(call, "ERR min or max not valid string range item") if min.none? or max.none?
+
+  case Zsets.held(call.keyspace, call.args[0], call.now_ms)
+    Held.Foreign -> wrong_type(call)
+    Held.Missing -> reply(call, Reply.Integer(0))
+    Held.Found(zset) ->
+      case Lex.first_in(zset.entries, min.unwrap!, max.unwrap!)
+        none -> reply(call, Reply.Integer(0))
+        some(first) -> reply(call, Reply.Integer(Lex.run_up(zset.entries, first, max.unwrap!)))
       end
   end
 end
