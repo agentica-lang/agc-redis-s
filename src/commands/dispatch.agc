@@ -2,15 +2,27 @@
 ## client come in as data, the new keyspace and the replies go out.
 
 import Args from "args"
-import {Call, Command, Outcome, fail_bytes} from "command"
+import {Call, Command, Outcome, fail_bytes, reply_with_session} from "command"
+import {Reply} from "../resp/reply"
+import {outside} from "../session/session"
 
 ## `name` is what the client typed; the lookup ignores its case. `call` holds
 ## the arguments after the name; `execute` sets `call.name`.
 def execute(table: Map[String, Command], name: Bytes, call: Call) -> Outcome
   case lookup(table, name, call.args)
-    Lookup.Refused(text) -> fail_bytes(call, text)
+    Lookup.Refused(text) -> refused(call, name, text)
     Lookup.Found(command, key, args) -> command.handler(call.with(name: key, args: args))
   end
+end
+
+## A refused EXEC also ends the transaction and forgets the watched keys,
+## inside MULTI or not (Redis's `execCommandAbort`).
+def refused(call: Call, name: Bytes, text: Bytes) -> Outcome
+  return fail_bytes(call, text) if Args.lower(name) != "exec"
+
+  # `text` starts with `ERR `, which the reason leaves out.
+  reason = Bytes.concat(["EXECABORT Transaction discarded because of: ".bytes, text.drop(4)])
+  reply_with_session(call, Reply.Error(reason), outside(call.session))
 end
 
 ## The error of a request that no handler would see: an unknown command or

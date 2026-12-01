@@ -132,7 +132,7 @@ def in_transaction(table: Map[String, Command], store: Store, client: Client, ar
   session = client.session
   name = Args.lower(argv[0])
   case Dispatch.refusal(table, argv[0], argv.drop(1))
-    some(text) -> return refused(store, client, name, text)
+    some(text) -> return refused(table, store, client, argv, now_ms, text)
     none -> nil
   end
 
@@ -144,26 +144,20 @@ def in_transaction(table: Map[String, Command], store: Store, client: Client, ar
   Ran(store: store, client: queued, reply: Writer.encode(Reply.Simple("QUEUED")), close: false)
 end
 
-# A refused EXEC ends the transaction at once, as Redis's `execCommandAbort`.
-def refused(store: Store, client: Client, name: String, text: Bytes) -> Ran
-  session = client.session
-  if name == "exec"
-    # `text` starts with `ERR `, which the reason leaves out.
-    reason = Bytes.concat(["EXECABORT Transaction discarded because of: ".bytes, text.drop(4)])
-    return Ran(
-      store: store,
-      client: client.with(session: outside(session)),
-      reply: Writer.encode(Reply.Error(reason)),
-      close: false,
-    )
-  end
+# A request refused while queuing makes EXEC fail; a refused EXEC ends the
+# transaction at once (`Dispatch.refused`).
+def refused(
+  table: Map[String, Command],
+  store: Store,
+  client: Client,
+  argv: List[Bytes],
+  now_ms: Int,
+  text: Bytes,
+) -> Ran
+  return run_now(table, store, client, argv, now_ms) if Args.lower(argv[0]) == "exec"
 
-  Ran(
-    store: store,
-    client: client.with(session: session.with(refused: true)),
-    reply: Writer.encode(Reply.Error(text)),
-    close: false,
-  )
+  flagged = client.with(session: client.session.with(refused: true))
+  Ran(store: store, client: flagged, reply: Writer.encode(Reply.Error(text)), close: false)
 end
 
 # The queue in order, its replies in one array; nothing runs when a request was

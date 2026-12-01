@@ -200,7 +200,25 @@ def test_expiry_unwatch_and_discard() -> Result[Void]
     Step(who: 0, words: ["EXEC"]),
   ])
 
-  Test.eq(forgot, ["+OK", "+OK", "+OK", "+OK", "*0", "+OK", "+OK", "+OK", "+OK", "+OK", "*0"])
+  try Test.eq(forgot, ["+OK", "+OK", "+OK", "+OK", "*0", "+OK", "+OK", "+OK", "+OK", "+OK", "*0"])
+  # A refused EXEC forgets the watched keys too, in a transaction or not;
+  # SWAPDB changes a watched key even when both databases hold the same value.
+  aborted = run_steps([
+    Step(who: 0, words: ["WATCH", "a"]),
+    Step(who: 0, words: ["EXEC", "x"]),
+    Step(who: 1, words: ["SET", "a", "2"]),
+    Step(who: 0, words: ["MULTI"]),
+    Step(who: 0, words: ["EXEC"]),
+    Step(who: 1, words: ["SELECT", "1"]),
+    Step(who: 1, words: ["SET", "a", "2"]),
+    Step(who: 0, words: ["WATCH", "a"]),
+    Step(who: 1, words: ["SWAPDB", "0", "1"]),
+    Step(who: 0, words: ["MULTI"]),
+    Step(who: 0, words: ["EXEC"]),
+  ])
+
+  abort = "-EXECABORT Transaction discarded because of: wrong number of arguments for 'exec' command"
+  Test.eq(aborted, ["+OK", abort, "+OK", "+OK", "*0", "+OK", "+OK", "+OK", "+OK", "+OK", "*-1"])
 end
 
 # The replies of two clients of one cluster, each without its last CR LF.

@@ -15,7 +15,8 @@ def take(databases: Databases, keys: List[Bytes]) -> Databases
 end
 
 ## `databases` with `keys` as `lent` has them now: changed, or gone. More than
-## `cap` watched keys in a database are forgotten (`Watches.capped`).
+## `cap` watched keys in a database are forgotten, but `keys`
+## (`Watches.capped`).
 def give_back(databases: Databases, keys: List[Bytes], lent: Databases, cap: Int = Watches.WATCH_CAP) -> Databases
   spaces: List[Keyspace.Keyspace] = []
   for at in 0...databases.spaces.size
@@ -70,7 +71,7 @@ def returned(space: Keyspace.Keyspace, keys: List[Bytes], lent: Keyspace.Keyspac
   end
 
   # Only here does a shard's map of watched keys grow.
-  Watches.capped(with_versions(out, lent, keys), cap)
+  Watches.capped(with_versions(out, lent, keys), keys, cap)
 end
 
 # The shards own other keys, so no key of `more` is in `space`: the entries go

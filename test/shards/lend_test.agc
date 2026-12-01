@@ -33,17 +33,21 @@ def sample() -> Databases
   with_space(fresh(), 1, space)
 end
 
-# Taking back lent keys over the cap forgets every watched key; the clock stays.
+# Over the cap a shard forgets the watched keys, but the ones it takes back;
+# the clock stays.
 def test_a_shard_forgets_watched_keys_over_the_cap() -> Result[Void]
   watched = space_at(sample(), 1)
-  try Test.eq(Watches.capped(watched, 3).watched.size, 3)
-  space = Watches.capped(watched, 2)
+  try Test.eq(Watches.capped(watched, [], 3).watched.size, 3)
+  space = Watches.capped(watched, [], 2)
   try Test.eq(space.watched.size, 0)
   try Test.eq(space.watch_clock, 5)
   many = ["k1".bytes, "k2".bytes, "k3".bytes]
   lent = with_space(fresh(), 1, Watches.registered(Keyspace.Keyspace(), many))
   kept = Lend.give_back(fresh(), many, lent, 3)
   try Test.eq(space_at(kept, 1).watched.size, 3)
-  forgot = Lend.give_back(fresh(), many, lent, 2)
-  Test.eq(space_at(forgot, 1).watched.size, 0)
+  # Over the cap, the keys given back stay watched; the others go.
+  old = with_space(fresh(), 1, Watches.registered(Keyspace.Keyspace(), ["o1".bytes, "o2".bytes]))
+  forgot = space_at(Lend.give_back(old, many, lent, 4), 1)
+  try Test.eq(Set.new(forgot.watched.keys), Set.new(many))
+  Test.eq(forgot.watched["k1".bytes], space_at(lent, 1).watched["k1".bytes])
 end

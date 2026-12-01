@@ -37,6 +37,8 @@ enum Keys
   Range(Int, Int, Int)
   ## The argument at this position counts the keys that follow it (SINTERCARD).
   Counted(Int)
+  ## The destination (the first argument), then `Counted` (ZUNIONSTORE).
+  Stored(Int)
   ## Only the size of each database (DBSIZE, INFO): `Call.sizes`.
   Sizes
   ## Every key of every database (FLUSHALL, SCAN).
@@ -110,6 +112,7 @@ def keys_of(keys: Keys, argv: List[Bytes]) -> List[Bytes]
     Keys.Whole -> []
     Keys.Range(first, last, step) -> spaced(argv, first, last, step)
     Keys.Counted(at) -> counted(argv, at)
+    Keys.Stored(at) -> [argv[1]].concat(counted(argv, at))
   end
 end
 
