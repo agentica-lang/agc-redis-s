@@ -13,12 +13,12 @@ def ask(requests: List[List[String]]) -> String = talk(requests).reply.decode("l
 
 def joined(lines: List[String]) -> String = "#{lines.join("\r\n")}\r\n"
 
-# A set counts with each member at 1; WEIGHTS multiply (inf times 0 is 0, but
-# in ZINTER only for the smallest key, which Redis walks: a later NaN makes a sum
-# 0 and leaves a MIN as it was); AGGREGATE picks SUM, MIN or MAX; ZDIFF keeps
-# the scores of the first key. The keys are type-checked before the options; a
-# STORE form replaces the destination and its deadline, and an empty result
-# deletes it.
+# The keys are walked smallest first, as Redis does. A set counts with each
+# member at 1; WEIGHTS multiply (inf times 0 is 0, but in ZINTER only for the
+# smallest key: a later NaN makes a sum 0 and leaves a MIN as it was);
+# AGGREGATE picks SUM, MIN or MAX; ZDIFF keeps the scores of the first key. The
+# keys are type-checked before the options; a STORE form replaces the
+# destination and its deadline, and an empty result deletes it.
 def test_union_inter_and_diff() -> Result[Void]
   got = ask([
     ["ZADD", "a", "1", "x", "2", "y", "3", "z"],
@@ -69,6 +69,10 @@ def test_union_inter_and_diff() -> Result[Void]
     ["ZINTER", "2", "i1", "i2", "WEIGHTS", "1", "0", "WITHSCORES"],
     ["ZINTER", "2", "i2", "i1", "WEIGHTS", "0", "1", "WITHSCORES"],
     ["ZINTER", "2", "i2", "i1", "WEIGHTS", "0", "1", "AGGREGATE", "MIN", "WITHSCORES"],
+    ["ZADD", "ua", "inf", "m"],
+    ["ZADD", "ub", "-inf", "m", "1", "x", "1", "y"],
+    ["ZADD", "uc", "5", "m"],
+    ["ZUNION", "3", "ua", "ub", "uc", "WITHSCORES"],
   ])
 
   want = [
@@ -87,7 +91,8 @@ def test_union_inter_and_diff() -> Result[Void]
     "-ERR at least 1 input key is needed for 'zunionstore' command",
     "*8\r\n$1\r\nw\r\n$4\r\n-inf\r\n$1\r\ny\r\n$1\r\n0\r\n$1\r\nz\r\n$1\r\n0\r\n$1\r\nx\r\n$3\r\ninf", ":3", "+zset",
     "*6\r\n$1\r\nx\r\n$3\r\ninf\r\n$1\r\ny\r\n$3\r\ninf\r\n$1\r\nz\r\n$3\r\ninf", ":1", ":2",
-    "*2\r\n$1\r\nf\r\n$1\r\n0", "*2\r\n$1\r\nf\r\n$1\r\n0", "*2\r\n$1\r\nf\r\n$1\r\n1",
+    "*2\r\n$1\r\nf\r\n$1\r\n0", "*2\r\n$1\r\nf\r\n$1\r\n0", "*2\r\n$1\r\nf\r\n$1\r\n1", ":1", ":3", ":1",
+    "*6\r\n$1\r\nm\r\n$1\r\n0\r\n$1\r\nx\r\n$1\r\n1\r\n$1\r\ny\r\n$1\r\n1",
   ]
 
   Test.eq(got, joined(want))

@@ -19,6 +19,8 @@ def commands() -> List[Command]
     Command(name: "zunion", arity: -3, handler: &zunion, keys: Keys.Counted(1)),
     Command(name: "zinter", arity: -3, handler: &zinter, keys: Keys.Counted(1)),
     Command(name: "zdiff", arity: -3, handler: &zdiff, keys: Keys.Counted(1)),
+    # No `keys`: `Keys` cannot name a destination and counted keys, so a STORE
+    # form locks every shard.
     Command(name: "zunionstore", arity: -4, handler: &zunionstore),
     Command(name: "zinterstore", arity: -4, handler: &zinterstore),
     Command(name: "zdiffstore", arity: -4, handler: &zdiffstore),
@@ -136,10 +138,11 @@ def result(op: Op, sources: List[Map[Bytes, Float]], options: Options) -> Map[By
   end
 end
 
-# Each source in order adds its weighted scores to what the earlier ones left.
+# From the smallest source up, each adds its weighted scores to what the
+# earlier ones left.
 def union(sources: List[Map[Bytes, Float]], options: Options) -> Map[Bytes, Float]
   total: Map[Bytes, Float] = {}
-  for i in 0...sources.size
+  for i in by_size(sources)
     for member in sources[i].keys
       value = weighted(sources[i].get(member, 0.0), options.weights[i])
       case total.get(member)
@@ -156,7 +159,7 @@ end
 # summed in that order, and only the first weighted score turns NaN into 0 (a
 # NaN later makes a sum 0 and leaves a MIN or MAX as it was).
 def inter(sources: List[Map[Bytes, Float]], options: Options) -> Map[Bytes, Float]
-  order = (0...sources.size).to_a.sort_by do |i| sources[i].size end
+  order = by_size(sources)
   smallest = sources[order[0]]
   total: Map[Bytes, Float] = {}
   for member in smallest.keys
@@ -178,6 +181,11 @@ def inter(sources: List[Map[Bytes, Float]], options: Options) -> Map[Bytes, Floa
 
   total
 end
+
+# The positions of the sources, smallest first, as Redis sorts them for ZUNION
+# and ZINTER (its qsort promises no order for equal sizes; glibc keeps the
+# given one, as this does).
+def by_size(sources: List[Map[Bytes, Float]]) -> List[Int] = (0...sources.size).to_a.sort_by do |i| sources[i].size end
 
 def diff(sources: List[Map[Bytes, Float]]) -> Map[Bytes, Float]
   others = sources.drop(1)
