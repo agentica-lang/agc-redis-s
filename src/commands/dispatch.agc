@@ -2,19 +2,24 @@
 ## client come in as data, the new keyspace and the replies go out.
 
 import Args from "args"
-import {Call, Command, Outcome, fail_bytes, wrong_arity} from "command"
+import {Call, Command, Outcome, fail_bytes} from "command"
 
 ## `name` is what the client typed; the lookup ignores its case. `call` holds
 ## the arguments after the name; `execute` sets `call.name`.
 def execute(table: Map[String, Command], name: Bytes, call: Call) -> Outcome
-  # Latin-1 maps every byte to a character, so this never fails.
-  lower = Args.lower(name)
-  # `client|id` is the key of a subcommand, never a command of its own.
-  return unknown(name, call) if lower.include?("|")
+  case lookup(table, name, call.args)
+    Lookup.Refused(text) -> fail_bytes(call, text)
+    Lookup.Found(command, key, args) -> command.handler(call.with(name: key, args: args))
+  end
+end
 
-  case table.get(lower)
-    none -> unknown(name, call)
-    some(command) -> run(command, table, call.with(name: lower))
+## The error of a request that no handler would see: an unknown command or
+## subcommand, or a wrong count of arguments, as Redis's `processCommand`
+## checks before it runs or queues one; none for a request a handler runs.
+def refusal(table: Map[String, Command], name: Bytes, args: List[Bytes]) -> Optional[Bytes]
+  case lookup(table, name, args)
+    Lookup.Refused(text) -> some(text)
+    Lookup.Found(_, _, _) -> none
   end
 end
 
@@ -24,35 +29,55 @@ private
 # (processCommand in server.c), so a huge argument is not sent back whole.
 SHOWN_BYTES = 128
 
-def run(command: Command, table: Map[String, Command], call: Call) -> Outcome
-  return wrong_arity(call) if bad_arity?(command.arity, call.args.size + 1)
+# The row that runs a request, with the name of its error replies and its
+# arguments; or the error text.
+enum Lookup
+  Refused(Bytes)
+  Found(Command, String, List[Bytes])
+end
 
-  return subcommand(command, table, call) if command.container and not call.args.empty?
+def lookup(table: Map[String, Command], name: Bytes, args: List[Bytes]) -> Lookup
+  # Latin-1 maps every byte to a character, so this never fails.
+  lower = Args.lower(name)
+  # `client|id` is the key of a subcommand, never a command of its own.
+  return unknown(name, args) if lower.include?("|")
 
-  command.handler(call)
+  case table.get(lower)
+    none -> unknown(name, args)
+    some(command) -> found(command, table, lower, args)
+  end
+end
+
+def found(command: Command, table: Map[String, Command], name: String, args: List[Bytes]) -> Lookup
+  return wrong_arity(name) if bad_arity?(command.arity, args.size + 1)
+
+  return subcommand(command, table, name, args) if command.container and not args.empty?
+
+  Lookup.Found(command, name, args)
 end
 
 # Called with at least one argument. The subcommand's arity counts
 # the container name, the subcommand and its arguments, and its error names it
 # as `client|id`, as Redis 7.2 does.
-def subcommand(container: Command, table: Map[String, Command], call: Call) -> Outcome
-  key = "#{call.name}|#{Args.lower(call.args[0])}"
+def subcommand(container: Command, table: Map[String, Command], name: String, args: List[Bytes]) -> Lookup
+  key = "#{name}|#{Args.lower(args[0])}"
   case table.get(key)
     none ->
-      text = Bytes.concat([
-        "ERR unknown subcommand '".bytes,
-        call.args[0].take(SHOWN_BYTES),
-        "'. Try #{container.name.upcase} HELP.".bytes,
-      ])
-
-      fail_bytes(call, text)
+      Lookup.Refused(
+        Bytes.concat([
+          "ERR unknown subcommand '".bytes,
+          args[0].take(SHOWN_BYTES),
+          "'. Try #{container.name.upcase} HELP.".bytes,
+        ]),
+      )
     some(sub) ->
-      inner = call.with(name: key, args: call.args.drop(1))
-      return wrong_arity(inner) if bad_arity?(sub.arity, call.args.size + 1)
+      return wrong_arity(key) if bad_arity?(sub.arity, args.size + 1)
 
-      sub.handler(inner)
+      Lookup.Found(sub, key, args.drop(1))
   end
 end
+
+def wrong_arity(name: String) -> Lookup = Lookup.Refused("ERR wrong number of arguments for '#{name}' command".bytes)
 
 def bad_arity?(arity: Int, count: Int) -> Bool
   return count != arity if arity >= 0
@@ -61,15 +86,15 @@ def bad_arity?(arity: Int, count: Int) -> Bool
 end
 
 # The error is built from bytes: no decode, so no byte changes on the way.
-def unknown(name: Bytes, call: Call) -> Outcome
-  text = Bytes.concat([
-    "ERR unknown command '".bytes,
-    name.take(SHOWN_BYTES),
-    "', with args beginning with: ".bytes,
-    shown_args(call.args),
-  ])
-
-  fail_bytes(call, text)
+def unknown(name: Bytes, args: List[Bytes]) -> Lookup
+  Lookup.Refused(
+    Bytes.concat([
+      "ERR unknown command '".bytes,
+      name.take(SHOWN_BYTES),
+      "', with args beginning with: ".bytes,
+      shown_args(args),
+    ]),
+  )
 end
 
 # Each argument as 'arg ', until 128 bytes are shown; the last one is cut to fit.

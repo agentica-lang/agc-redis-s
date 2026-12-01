@@ -112,7 +112,7 @@ private
 
 def run(table: Map[String, Command], cluster: Cluster, client: Client, argv: List[Bytes], now_ms: Int) -> Ran
   count = cluster.shards.size
-  case Routes.route(table, argv, count)
+  case Routes.route(table, client.session, argv, count)
     Route.Local ->
       done = Runner.run(table, Engine.start(fresh()), client, argv, now_ms)
       Ran(cluster: cluster, client: done.client, reply: done.reply, close: done.close)

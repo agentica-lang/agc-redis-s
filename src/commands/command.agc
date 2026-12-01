@@ -75,6 +75,8 @@ struct Outcome
   change: Change = Change.Nothing
   replies: List[Reply] = []
   effects: List[Effect] = []
+  ## Keys of the selected database to watch (`WATCH`).
+  watch: List[Bytes] = []
 end
 
 ## `arity` counts the command name, as Redis does: 2 is exactly one argument,
@@ -115,6 +117,11 @@ end
 ## One reply and a new session state (`SELECT`, `CLIENT SETNAME`).
 def reply_with_session(call: Call, answer: Reply, session: Session) -> Outcome
   Outcome(session: session, replies: [answer])
+end
+
+## One reply, a new session, and keys to watch (`WATCH`).
+def reply_watching(call: Call, answer: Reply, session: Session, keys: List[Bytes]) -> Outcome
+  Outcome(session: session, replies: [answer], watch: keys)
 end
 
 ## One reply, then the server closes the connection.

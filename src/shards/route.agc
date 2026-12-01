@@ -4,6 +4,7 @@ import Args from "../commands/args"
 import Integer from "../resp/integer"
 import Slot from "slot"
 import {Command, Keys} from "../commands/command"
+import {Session} from "../session/session"
 
 ## Where one request runs.
 enum Route
@@ -20,11 +21,22 @@ enum Route
   Everything
 end
 
-## The route of `argv` (the name, then the arguments) among `count` shards.
-def route(table: Map[String, Command], argv: List[Bytes], count: Int) -> Route
-  case table.get(Args.lower(argv[0]))
+## The route of `argv` (the name, then the arguments) among `count` shards,
+## for a client with `session`. After MULTI a request is only queued, at the
+## connection, and EXEC runs where the keys of its queue and of WATCH are.
+## WATCH and EXEC change the session, which a request keeps only when it runs
+## at the connection: they never take `Route.One`, whose requests a connection
+## sends to the shard.
+def route(table: Map[String, Command], session: Session, argv: List[Bytes], count: Int) -> Route
+  name = Args.lower(argv[0])
+  return queued(table, session, name, count) if session.multi
+
+  case table.get(name)
     none -> Route.Local
-    some(command) -> by_keys(command.keys, argv, count)
+    some(command) ->
+      return alone(by_keys(command.keys, argv, count), argv.drop(1)) if name == "watch"
+
+      by_keys(command.keys, argv, count)
   end
 end
 
@@ -40,6 +52,33 @@ def keys_of(keys: Keys, argv: List[Bytes]) -> List[Bytes]
 end
 
 private
+
+def queued(table: Map[String, Command], session: Session, name: String, count: Int) -> Route
+  return Route.Local if name != "exec" or session.refused
+
+  keys = session.watched.map do |seen| seen.key end
+  for argv in session.queued
+    case table.get(Args.lower(argv[0]))
+      none -> nil
+      some(command) ->
+        case command.keys
+          Keys.Whole -> return Route.Everything
+          Keys.Sizes -> return Route.Everything
+          _ -> keys = keys.concat(keys_of(command.keys, argv))
+        end
+    end
+  end
+
+  alone(by_shards(keys, count), keys)
+end
+
+# `route`, with `Route.One` as a lend from that one shard.
+def alone(route: Route, keys: List[Bytes]) -> Route
+  case route
+    Route.One(id) -> Route.Many([id], Set.new(keys).to_a)
+    _ -> route
+  end
+end
 
 def by_keys(keys: Keys, argv: List[Bytes], count: Int) -> Route
   case keys
