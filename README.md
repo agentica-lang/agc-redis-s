@@ -39,7 +39,7 @@ With more than one shard:
 
 ## Develop
 
-Needs Agentica 0.38.0.
+Needs Agentica 0.40.0.
 
 ```text
 make check fmt-check test integration
