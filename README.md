@@ -46,7 +46,8 @@ Redis.
 
 - Machine: AMD Ryzen 5 3550H (4 cores, 8 threads), 13 GiB RAM, Linux.
 - agc-redis-s on Agentica 0.40.0, `--shards 1`, one scheduler per thread
-  (the default). Redis 8.4.0, no persistence, I/O threads off.
+  (the default). Redis 8.4.0, no persistence (`save ''`, `appendonly no`),
+  one I/O thread.
   redis-benchmark 8.0.2.
 - 50 clients. Without a pipeline: 20,000 requests per test. With
   `-P 16`: 100,000. One key per test (no `-r`).
@@ -57,7 +58,7 @@ Redis.
   was 0.7 before and 1.7 after. Take the numbers as a guide, not as exact.
 
 Without a pipeline agc-redis-s answers about 60 % of the requests of Redis
-(40 % for MSET); with `-P 16` about 20 to 35 %. The p50 is 0.5 ms against
+(40 % for MSET); with `-P 16` 18 to 36 %. The p50 is 0.5 ms against
 0.3 ms without a pipeline.
 
 | Command | Flags | agc-redis-s req/s | Redis req/s | Ratio | agc-redis-s p50 ms | Redis p50 ms |
@@ -83,7 +84,8 @@ Without a pipeline agc-redis-s answers about 60 % of the requests of Redis
 | HSET | -c 50 -P 16 | 168634 | 704225 | 0.24 | 4.215 | 0.991 |
 | MSET (10 keys) | -c 50 -P 16 | 63694 | 281690 | 0.23 | 11.519 | 2.567 |
 
-Run it again with a Redis already running on another port:
+Run it again with an empty Redis already running on another port. The
+bench runs `FLUSHALL` on it, so it refuses a Redis that holds keys:
 
 ```text
 make bench REDIS_PORT=6390

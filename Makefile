@@ -38,8 +38,9 @@ test: install
 integration:
 	@cd integration && python3 -m unittest discover -s . -v
 
-# redis-benchmark against this server and a Redis already running on
+# redis-benchmark against this server and an empty Redis already running on
 # 127.0.0.1:$(REDIS_PORT), the same flags (tools/bench.py); under a minute.
+# It runs FLUSHALL on that Redis, so it refuses one that holds keys.
 bench:
-	@test -n "$(REDIS_PORT)" || { echo "usage: make bench REDIS_PORT=<port of a running Redis>"; exit 2; }
+	@test -n "$(REDIS_PORT)" || { echo "usage: make bench REDIS_PORT=<port of an empty running Redis>"; exit 2; }
 	@python3 tools/bench.py --redis-port $(REDIS_PORT)

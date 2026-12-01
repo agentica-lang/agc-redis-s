@@ -1,9 +1,9 @@
 """redis-benchmark against agc-redis-s and a reference Redis, with the same flags.
 
-Starts agc_redis_s.agc on 127.0.0.1, port 0. The reference Redis must already run on 127.0.0.1 at --redis-port; the
-script never picks a port for it, so it cannot hit another server by mistake. Each case runs --runs times, the two
-servers in turn, each after a FLUSHALL, and the script prints the machine, the versions and a Markdown table of the
-medians: requests per second, p50 and the ratio to Redis. The defaults take under a minute on a quiet 4-core machine.
+Starts agc_redis_s.agc on 127.0.0.1, port 0. The reference Redis must already run on 127.0.0.1 at --redis-port and
+hold no keys: the script runs FLUSHALL on it, so it refuses a Redis with data, and leaves it empty. Each case runs --runs times, the two
+servers in turn, each after a FLUSHALL, and the script prints the machine, the versions, the settings of Redis and a
+Markdown table of the medians: requests per second, p50 and the ratio to Redis. The defaults take under a minute on a quiet 4-core machine.
 
     python3 tools/bench.py --redis-port 6390        # or: make bench REDIS_PORT=6390
 """
@@ -12,6 +12,7 @@ import argparse
 import csv
 import io
 import os
+import platform
 import shutil
 import socket
 import statistics
@@ -37,6 +38,8 @@ def modes(requests, pipelined_requests):
 def parse_csv(text):
     """The rows of `redis-benchmark --csv`: test name to (requests per second, p50 in ms)."""
     rows = [row for row in csv.reader(io.StringIO(text)) if row and row[0] != "test"]
+    if any(len(row) < 5 for row in rows):
+        raise ValueError("no p50 in the CSV of redis-benchmark; it needs redis-benchmark 6 or newer")
     return {row[0]: (float(row[1]), float(row[4])) for row in rows}
 
 
@@ -66,29 +69,50 @@ def table(results, mode_names):
 
 
 def command(port, *words):
-    """One request on a new connection: a simple reply's text or a bulk reply's bytes."""
+    """One request on a new connection: a simple reply's text, a bulk reply's bytes, or a list of them."""
     with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
         sock.sendall(b"*%d\r\n" % len(words) + b"".join(b"$%d\r\n%s\r\n" % (len(w), w) for w in words))
-        reply = sock.makefile("rb")
-        line = reply.readline().rstrip(b"\r\n")
-        if line.startswith(b"-") or not line:
-            raise RuntimeError("port %d answered %r" % (port, line))
-        return reply.read(int(line[1:])) if line.startswith(b"$") else line[1:]
+        return read_reply(port, sock.makefile("rb"))
+
+
+def read_reply(port, reply):
+    line = reply.readline().rstrip(b"\r\n")
+    if line.startswith(b"-") or not line:
+        raise RuntimeError("port %d answered %r" % (port, line))
+    if line.startswith(b"*"):
+        return [read_reply(port, reply) for _ in range(int(line[1:]))]
+    if line.startswith(b"$"):
+        data = reply.read(int(line[1:]))
+        reply.readline()
+        return data
+    return line[1:]
 
 
 def benchmark(port, args):
-    out = subprocess.run(
-        ["redis-benchmark", "-h", "127.0.0.1", "-p", str(port), "--csv", "-t", TESTS, *args],
-        capture_output=True,
-        text=True,
-        timeout=600,
-        check=True,
-    ).stdout
+    """The rows of one redis-benchmark call; a failed call is reported and gives none, so the other cases still count."""
+    try:
+        out = subprocess.run(
+            ["redis-benchmark", "-h", "127.0.0.1", "-p", str(port), "--csv", "-t", TESTS, *args],
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=True,
+        ).stdout
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        print("port %d, %s: %s %s" % (port, " ".join(args), error, error.stderr or ""), file=sys.stderr)
+        return {}
     return parse_csv(out)
 
 
 def machine():
     """The CPU model, the cores and the RAM; never the host name or an address."""
+    try:
+        return linux_machine()
+    except OSError:
+        return "%s, %d threads" % (platform.processor() or platform.machine(), os.cpu_count())
+
+
+def linux_machine():
     model, cores = "?", set()
     core = {}
     with open("/proc/cpuinfo") as cpuinfo:
@@ -113,7 +137,7 @@ def version(*argv):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--redis-port", type=int, required=True, help="the reference Redis, already running")
+    parser.add_argument("--redis-port", type=int, required=True, help="an empty Redis, already running; the bench runs FLUSHALL on it")
     parser.add_argument("--agentica", default="agentica")
     parser.add_argument("--schedulers", type=int, help="AGENTICA_SCHEDULERS of the server; default one per thread")
     parser.add_argument("--shards", type=int, default=1)
@@ -121,8 +145,9 @@ def main():
     parser.add_argument("--pipelined-requests", type=int, default=100000, help="per pipelined case")
     parser.add_argument("--runs", type=int, default=3)
     options = parser.parse_args()
-    if shutil.which("redis-benchmark") is None:
-        sys.exit("redis-benchmark is not installed")
+    for tool in ("redis-benchmark", options.agentica):
+        if shutil.which(tool) is None:
+            sys.exit("%s is not installed" % tool)
 
     os.environ["AGENTICA"] = options.agentica
     if options.schedulers:
@@ -131,6 +156,18 @@ def main():
 
     redis_info = command(options.redis_port, b"INFO", b"server").decode()
     redis_version = next(line for line in redis_info.splitlines() if line.startswith("redis_version:")).split(":")[1]
+    if b"\r\ndb" in b"\r\n" + command(options.redis_port, b"INFO", b"keyspace"):
+        sys.exit("the Redis on port %d holds keys; use an empty one, the bench runs FLUSHALL" % options.redis_port)
+    settings = ", ".join(
+        "%s %r" % (name, command(options.redis_port, b"CONFIG", b"GET", name.encode())[1].decode())
+        for name in ("save", "appendonly", "io-threads")
+    )
+    header = [
+        "- Machine: %s" % machine(),
+        "- Agentica %s, --shards %d; Redis %s (%s); %s" % (
+            version(options.agentica, "--version"), options.shards, redis_version, settings,
+            version("redis-benchmark", "--version")),
+    ]
     mode_list = modes(options.requests, options.pipelined_requests)
     results = {}
     started, load = time.time(), os.getloadavg()[0]
@@ -145,9 +182,8 @@ def main():
                         results.setdefault((name, mode, test), []).append(row)
     finally:
         server.stop()
-    print("- Machine: %s" % machine())
-    print("- Agentica %s, --shards %d; Redis %s; %s" % (
-        version(options.agentica, "--version"), options.shards, redis_version, version("redis-benchmark", "--version")))
+        command(options.redis_port, b"FLUSHALL")
+    print("\n".join(header))
     print("- Load average (1 min): %.1f before, %.1f after; the median of %d runs per case; %.0f s in all" % (
         load, os.getloadavg()[0], options.runs, time.time() - started))
     print()
